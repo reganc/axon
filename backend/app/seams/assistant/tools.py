@@ -5,9 +5,9 @@ does the work. Two flags carry the safety rules:
 
 - `adult_only`: never offered to a child, and refused if called anyway.
 - `backs`: which claims its success makes true (speech.claims). "action" allows
-  "I've added…", "state" only "your reminder is set for…". `propose_action` backs
-  neither: it only sends an approval card, and the action happens on the user's
-  phone or not at all.
+  "I've added…", "state" only "your reminder is set for…". "status" how
+  their apps are doing. `propose_action` backs only "proposal": it sends an
+  approval card, and the action happens on the user's phone or not at all.
 - `untrusted`: its result holds text strangers wrote. For the rest of that turn
   the `lasting` tools are refused, so a web page can't talk the model into asking
   for an app restart or planting a memory.
@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field, ValidationError
 from ...ports import AssistantEvent, LibraryPort, Person
 from .brains import ToolSpec
 from .services import ServiceError, Services
+from .speech import Claim
 from .store import Store, _same_words, list_key, next_occurrence
 
 
@@ -55,7 +56,7 @@ class Tool:
     args: type[BaseModel]
     run: Callable[[Context, BaseModel], Awaitable[str]]
     label: str  # shown while it runs
-    backs: Literal["action", "state", None] = "state"
+    backs: Claim = "state"
     adult_only: bool = False
     untrusted: bool = False
     lasting: bool = False
@@ -438,22 +439,29 @@ TOOLS: dict[str, Tool] = {
              Subject, start_lesson, "Opening a lesson", backs="action"),
         Tool("daily_briefing", "Today's briefing: calendar, routines, app alerts, "
              "reminders.", Nothing, daily_briefing, "Getting the briefing", adult_only=True,
-             untrusted=True),
+             backs="status", untrusted=True),
         Tool("library_search", "Search this user's own saved books, notes and pages.",
              Query, library_search, "Searching your library", adult_only=True,
              untrusted=True),
         Tool("app_status", "How the user's own apps and servers are doing.", Nothing,
-             app_status, "Checking your apps", adult_only=True),
+             app_status, "Checking your apps", adult_only=True, backs="status"),
         Tool("propose_action", "Ask for approval, on the user's phone, to run a routine or "
              "restart an app. Nothing happens until they approve there.", Proposal,
              propose_action, "Sending an approval request", adult_only=True,
-             backs=None, lasting=True),
+             backs="proposal", lasting=True),
     )
 }  # fmt: skip
 
 
 def tools_for(person: Person) -> list[Tool]:
     return [t for t in TOOLS.values() if person.kind == "adult" or not t.adult_only]
+
+
+def made_true(tool: Tool) -> set[str | None]:
+    """Every kind of claim (speech.claims) that this tool's success allows."""
+    # Only proposed, so "it has been restarted" is still not true.
+    also = set() if tool.backs == "proposal" else {"state"}
+    return {tool.backs, "promise"} | also
 
 
 async def run_tool(ctx: Context, name: str, args: dict) -> tuple[str, bool]:

@@ -16,7 +16,8 @@ browser speaker <--/voice/tts-- sentences <----- say / tool / lists / document e
 - `app/api/ws/assistant.py`: one socket per device; the protocol is in its docstring.
   `dictate` mode only transcribes, which is how lessons listen.
 - `app/seams/assistant/`: `brains` (Claude, local), `tools`, `store`, `services`,
-  `speech` (sentences, claims), `prompts`, and the turn loop in `__init__`.
+  `speech` (sentences, claims), `lookups` (questions about the present: the server runs
+  the read-only tool before the model speaks), `prompts`, and the turn loop in `__init__`.
 - `frontend/src/lib/useJarvis.ts`: turn-taking. After he finishes speaking there is a
   short window to reply without the wake word; "Hey Jarvis" interrupts at any time.
 

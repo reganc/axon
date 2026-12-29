@@ -58,7 +58,11 @@ function Jarvis() {
   const onOrb = () => (mode === "off" || mode === "waiting" ? void j.talk() : j.stop());
 
   const end = useRef<HTMLDivElement | null>(null);
-  useEffect(() => end.current?.scrollIntoView({ block: "nearest" }), [state.lines]);
+  useEffect(() => {
+    // Braces matter: Chrome 159 returns a promise here, which React would try to
+    // call as the effect's cleanup, taking the page down on the second message.
+    end.current?.scrollIntoView({ block: "nearest" });
+  }, [state.lines]);
 
   const submit = () => {
     j.say(text);
@@ -155,6 +159,7 @@ function Jarvis() {
               value={text}
               onChange={(e) => setText(e.target.value)}
               aria-label="Message to Jarvis"
+              autoComplete="off"
               placeholder="Or type to Jarvis"
               className="min-w-0 basis-full rounded-full border border-border bg-surface px-4 sm:flex-1 sm:basis-0 py-2 text-fg outline-none focus:border-accent"
             />

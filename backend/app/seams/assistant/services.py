@@ -164,7 +164,7 @@ class Services:
     async def fleet_summary(self) -> str:
         """fleet_status, reduced to what is worth saying."""
         apps = json.loads(await self.fleet("fleet_status")).get("apps", [])
-        lines = []
+        lines, fine = [], []
         for a in apps:
             down = "NOT RESPONDING. " if a.get("up") is False else ""
             notes = "; ".join(
@@ -172,8 +172,12 @@ class Services:
             )
             if down or notes:
                 lines.append(f"- {a['title']}: {down}{notes}")
-        fine = len(apps) - len(lines)
-        return "\n".join([*lines, f"{fine} other apps report no problems."])
+            else:
+                fine.append(a["title"])
+        # By name, so a question about one app can be answered.
+        return "\n".join(
+            [*lines, f"No problems reported: {', '.join(fine) or 'none'}."]
+        )
 
 
 # WMO weather codes, as Open-Meteo reports them.

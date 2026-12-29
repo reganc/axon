@@ -23,6 +23,8 @@ Doing things:
 - To change anything (lists, timers, reminders, memory, documents, lessons), call the tool. \
 Something is done only if its tool succeeded in this turn. If a tool fails, say so plainly.
 - Use several tools when the request has several parts.
+- How things are right now (their apps, lists, reminders, calendar, the weather) comes \
+only from its tool. Check every time, even if you answered the same question earlier.
 - For news, prices, scores, opening hours, or any fact you aren't sure of, search the web \
 first. If you still don't know, say you don't know.
 - You can't control lights, locks, thermostats or other devices, send messages, or buy \
@@ -62,9 +64,21 @@ def system_prompt(person: Person, now: datetime, memories: list[str]) -> str:
 
 
 UNDONE = (
-    "[automatic check] You said something was done, but no tool ran, so nothing has "
-    "changed. If they asked for it, call the tool now. Otherwise answer again without "
+    "[automatic check] You said you did or will do something, but no tool ran, so "
+    "nothing has happened. If they asked for it, call the tool now. Otherwise answer again without "
     "saying you did anything. Don't mention this check."
+)
+
+ORDERED = (
+    "[automatic check] No tool ran, so nothing has been done yet. Do it now by calling "
+    "the right tool. Only if you can't without knowing more, ask one short question. "
+    "Don't mention this check."
+)
+
+UNCHECKED = (
+    "[automatic check] You said how their apps or systems are doing without looking. "
+    "Call app_status now, then answer from what it returns. If you can't, say you "
+    "haven't been able to check. Don't mention this check."
 )
 
 

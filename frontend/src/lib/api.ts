@@ -64,8 +64,11 @@ export function errorMessage(e: unknown, fallback: string): string {
   return fallback;
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = getToken();
+async function request<T>(
+  path: string,
+  init: RequestInit = {},
+  token: string | null = getToken(),
+): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Content-Type", "application/json");
   if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -117,11 +120,14 @@ export const signIn = (profileId: string, pin: string) =>
     body: JSON.stringify({ profile_id: profileId, pin }),
   });
 
-export const createProfile = (name: string, kind: ProfileKind, pin: string) =>
-  request<SignIn>("/auth/profiles", {
-    method: "POST",
-    body: JSON.stringify({ name, kind, pin }),
-  });
+/** The household's `first` profile needs no sign-in, so none is sent: a token left
+ *  over from before (another secret, or expired) would be refused as invalid. */
+export const createProfile = (name: string, kind: ProfileKind, pin: string, first = false) =>
+  request<SignIn>(
+    "/auth/profiles",
+    { method: "POST", body: JSON.stringify({ name, kind, pin }) },
+    first ? null : getToken(),
+  );
 
 export const listSpines = () => request<SpineSummary[]>("/graph/spines");
 
