@@ -7,6 +7,12 @@ test("sign in with a PIN and talk to Jarvis by typing", async ({ page }) => {
   // A leftover sign-in from an older server must not get in the way.
   await page.addInitScript(() => {
     if (!localStorage.getItem("axon.token")) localStorage.setItem("axon.token", "stale");
+    // As Chrome 159 does; an effect that returned it crashed the page.
+    const scroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (arg) {
+      scroll.call(this, arg);
+      return Promise.resolve() as unknown as void;
+    };
   });
   await page.goto("/login");
   const setup = page.getByText("Set up your household");
@@ -32,6 +38,10 @@ test("sign in with a PIN and talk to Jarvis by typing", async ({ page }) => {
   await expect(log.getByText("hello there")).toBeVisible();
   // No model runs in CI, so the honest answer is that he can't reach one.
   await expect(log.locator("p").nth(1)).not.toBeEmpty({ timeout: 20_000 });
+  await page.getByLabel("Message to Jarvis").fill("and again");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(log.getByText("and again")).toBeVisible();
+  await expect(log.locator("p").nth(3)).not.toBeEmpty({ timeout: 20_000 });
 });
 
 test("the assistant needs a profile, not just a token", async ({ page }) => {

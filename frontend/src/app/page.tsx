@@ -58,7 +58,11 @@ function Jarvis() {
   const onOrb = () => (mode === "off" || mode === "waiting" ? void j.talk() : j.stop());
 
   const end = useRef<HTMLDivElement | null>(null);
-  useEffect(() => end.current?.scrollIntoView({ block: "nearest" }), [state.lines]);
+  useEffect(() => {
+    // Braces matter: Chrome 159 returns a promise here, which React would try to
+    // call as the effect's cleanup, taking the page down on the second message.
+    end.current?.scrollIntoView({ block: "nearest" });
+  }, [state.lines]);
 
   const submit = () => {
     j.say(text);

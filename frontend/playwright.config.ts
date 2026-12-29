@@ -20,7 +20,13 @@ export default defineConfig({
     trace: "on-first-retry",
     video: "retain-on-failure",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  // E2E_CHANNEL=chrome runs the installed Chrome, which is newer than Playwright's.
+  projects: [
+    {
+      name: "chromium",
+      use: { ...devices["Desktop Chrome"], channel: process.env.E2E_CHANNEL || undefined },
+    },
+  ],
   webServer: {
     command: "npm run start",
     url: BASE_URL,
