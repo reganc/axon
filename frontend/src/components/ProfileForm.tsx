@@ -25,7 +25,7 @@ export function ProfileForm({ first, onCreated }: Props) {
     setBusy(true);
     setError(null);
     try {
-      onCreated(await createProfile(name.trim(), kind, pin));
+      onCreated(await createProfile(name.trim(), kind, pin, first));
     } catch (e) {
       setError(errorMessage(e, "could not create the profile"));
     } finally {

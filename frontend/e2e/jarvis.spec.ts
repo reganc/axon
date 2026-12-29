@@ -4,6 +4,10 @@ const PIN = "246810";
 
 // Works against a fresh database (sets the household up) and a used one.
 test("sign in with a PIN and talk to Jarvis by typing", async ({ page }) => {
+  // A leftover sign-in from an older server must not get in the way.
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("axon.token")) localStorage.setItem("axon.token", "stale");
+  });
   await page.goto("/login");
   const setup = page.getByText("Set up your household");
   const existing = page.getByRole("button", { name: "E2E Adult", exact: true });
