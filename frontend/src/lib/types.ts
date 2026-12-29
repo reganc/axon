@@ -2,6 +2,14 @@
 // contract (specs/02-phase-2-companion.md). Keep in sync with the backend.
 
 export type Role = "learner" | "author" | "admin";
+export type ProfileKind = "adult" | "child";
+
+/** A person in the household. */
+export interface Profile {
+  id: string;
+  name: string;
+  kind: ProfileKind;
+}
 
 export interface SpineSummary {
   id: string;

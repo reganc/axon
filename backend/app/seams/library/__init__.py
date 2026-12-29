@@ -14,6 +14,7 @@ from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ...cloud import child_session
 from ...embeddings import Embedder
 from ...errors import NotFoundError
 from ...ports import (
@@ -35,6 +36,7 @@ from ...tables import (
     node_states,
     spines,
     users,
+    visible,
 )
 from ..content import _NODE_COLS, _row_to_node
 
@@ -61,16 +63,19 @@ class Library:
         not a stored tree. Dimensions: type (kind), origin, subject (from spines),
         and an embedding-clustered theme (each node grouped under its nearest
         `person` hub). Counts change as the graph grows, proving it's a lens."""
+        seen = "child_safe" if child_session.get() else "TRUE"  # see tables.visible
         async with self._sm() as session:
             total = (
-                await session.execute(text("SELECT count(*) FROM canonical_nodes"))
+                await session.execute(
+                    text(f"SELECT count(*) FROM canonical_nodes WHERE {seen}")
+                )
             ).scalar() or 0
 
             type_rows = (
                 await session.execute(
                     text(
                         "SELECT kind, count(*) n, (array_agg(title ORDER BY title))[1:3] s "
-                        "FROM canonical_nodes GROUP BY kind ORDER BY n DESC"
+                        f"FROM canonical_nodes WHERE {seen} GROUP BY kind ORDER BY n DESC"
                     )
                 )
             ).all()
@@ -78,7 +83,7 @@ class Library:
                 await session.execute(
                     text(
                         "SELECT origin, count(*) n, (array_agg(title ORDER BY title))[1:3] s "
-                        "FROM canonical_nodes GROUP BY origin ORDER BY n DESC"
+                        f"FROM canonical_nodes WHERE {seen} GROUP BY origin ORDER BY n DESC"
                     )
                 )
             ).all()
@@ -95,17 +100,17 @@ class Library:
             theme_rows = (
                 await session.execute(
                     text(
-                        """
+                        f"""
                         WITH hubs AS (
                             SELECT id, title, embedding FROM canonical_nodes
-                            WHERE kind = 'person' AND embedding IS NOT NULL
+                            WHERE kind = 'person' AND embedding IS NOT NULL AND {seen}
                         )
                         SELECT h.title label, count(*) n
                         FROM canonical_nodes c
                         JOIN LATERAL (
                             SELECT title FROM hubs ORDER BY hubs.embedding <=> c.embedding LIMIT 1
                         ) h ON TRUE
-                        WHERE c.embedding IS NOT NULL AND c.kind <> 'person'
+                        WHERE c.embedding IS NOT NULL AND c.kind <> 'person' AND {seen}
                         GROUP BY h.title ORDER BY n DESC
                         """
                     )
@@ -143,7 +148,7 @@ class Library:
             rows = (
                 await session.execute(
                     select(*_NODE_COLS)
-                    .where(canonical_nodes.c.kind.in_(ENTRY_POINT_KINDS))
+                    .where(canonical_nodes.c.kind.in_(ENTRY_POINT_KINDS), visible())
                     .order_by(canonical_nodes.c.kind, canonical_nodes.c.title)
                     .limit(limit)
                 )
@@ -156,7 +161,7 @@ class Library:
         qvec = await self._embed.embed(query)
         distance = canonical_nodes.c.embedding.cosine_distance(qvec).label("distance")
         stmt = select(*_NODE_COLS, distance).where(
-            canonical_nodes.c.embedding.is_not(None)
+            canonical_nodes.c.embedding.is_not(None), visible()
         )
         if kinds:
             stmt = stmt.where(canonical_nodes.c.kind.in_(kinds))  # Phase 5: type-aware

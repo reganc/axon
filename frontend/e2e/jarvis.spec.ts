@@ -1,0 +1,36 @@
+import { expect, test } from "@playwright/test";
+
+const PIN = "246810";
+
+// Works against a fresh database (sets the household up) and a used one.
+test("sign in with a PIN and talk to Jarvis by typing", async ({ page }) => {
+  await page.goto("/login");
+  const setup = page.getByText("Set up your household");
+  const existing = page.getByRole("button", { name: "E2E Adult", exact: true });
+  await expect(setup.or(existing)).toBeVisible();
+  if (await setup.isVisible()) {
+    await page.getByLabel("Name").fill("E2E Adult");
+    await page.getByLabel(/^PIN/).fill(PIN);
+    await page.getByRole("button", { name: "Create profile" }).click();
+  } else {
+    await existing.click();
+    await page.getByLabel(/^PIN/).fill("000000");
+    await page.getByRole("button", { name: "Unlock" }).click();
+    await expect(page.getByText("wrong PIN")).toBeVisible();
+    await page.getByLabel(/^PIN/).fill(PIN);
+    await page.getByRole("button", { name: "Unlock" }).click();
+  }
+  await expect(page.getByRole("button", { name: "Tap to talk" })).toBeEnabled();
+
+  await page.getByLabel("Message to Jarvis").fill("hello there");
+  await page.getByRole("button", { name: "Send" }).click();
+  const log = page.getByRole("log");
+  await expect(log.getByText("hello there")).toBeVisible();
+  // No model runs in CI, so the honest answer is that he can't reach one.
+  await expect(log.locator("p").nth(1)).not.toBeEmpty({ timeout: 20_000 });
+});
+
+test("the assistant needs a profile, not just a token", async ({ page }) => {
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/login/);
+});

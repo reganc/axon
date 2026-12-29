@@ -11,8 +11,12 @@ from __future__ import annotations
 
 import logging
 import threading
+from typing import TYPE_CHECKING
 
 from ..config import Settings, get_settings
+
+if TYPE_CHECKING:
+    import numpy as np
 
 log = logging.getLogger("axon.voice.stt")
 
@@ -28,6 +32,10 @@ class SttEngine:
     @property
     def ready(self) -> bool:
         return self._model is not None
+
+    def warm(self) -> None:
+        """Load the model now, so the first request doesn't wait for it."""
+        self._ensure_loaded()
 
     def _ensure_loaded(self) -> None:
         if self._model is not None:
@@ -50,8 +58,9 @@ class SttEngine:
                 self._s.stt_compute_type,
             )
 
-    def transcribe(self, audio_path: str) -> str:
-        """Transcribe an audio file to text. Blocking — run in a threadpool."""
+    def transcribe(self, audio_path: str | np.ndarray) -> str:
+        """Transcribe an audio file, or 16 kHz mono float32 samples, to text.
+        Blocking — run in a threadpool."""
         self._ensure_loaded()
         segments, _info = self._model.transcribe(
             audio_path,

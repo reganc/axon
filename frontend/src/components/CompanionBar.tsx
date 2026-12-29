@@ -88,7 +88,6 @@ export function CompanionBar({
           speakEnabled={speakEnabled}
           onToggleSpeak={onToggleSpeak}
           onText={route}
-          onListenStart={stopSpeaking}
         />
         {speaking && (
           <button

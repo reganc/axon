@@ -14,24 +14,30 @@ from fastapi.responses import JSONResponse
 
 from . import bus, db
 from .api.routers import auth, browse, graph, health, ingest, library, voice
+from .api.ws import assistant as assistant_ws
 from .api.ws import companion as companion_ws
 from .config import get_settings
+from .deps import assistant
 from .errors import DomainError
 
 log = logging.getLogger("axon")
 
 
-def _warm_tts() -> None:
-    """Background TTS warmup: absorb the cold model load at startup instead of
-    on the learner's first spoken sentence. Failure is non-fatal — the engine
-    just lazy-loads on first use as before."""
-    try:
-        from .deps import tts_engine
+def _warm_voice() -> None:
+    """Load the voice models in the background at startup, instead of on the first
+    spoken request. Failure is non-fatal: each engine still loads on first use."""
+    from .deps import ear_models, stt_engine, tts_engine
 
-        tts_engine().warm()
-        log.info("TTS engine warmed")
-    except Exception:  # noqa: BLE001 - warmup is best-effort
-        log.warning("TTS warmup failed; voice will lazy-load on first use")
+    for name, warm in (
+        ("TTS", lambda: tts_engine().warm()),
+        ("ear", lambda: ear_models().load()),
+        ("STT", lambda: stt_engine().warm()),
+    ):
+        try:
+            warm()
+            log.info("%s warmed", name)
+        except Exception:  # noqa: BLE001 - warmup is best-effort
+            log.warning("%s warmup failed; it will load on first use", name)
 
 
 @asynccontextmanager
@@ -40,8 +46,10 @@ async def lifespan(app: FastAPI):
         log.warning("database not reachable at startup — running without persistence")
     s = get_settings()
     if s.voice_enabled and s.tts_warm_on_start:
-        threading.Thread(target=_warm_tts, name="tts-warmup", daemon=True).start()
+        threading.Thread(target=_warm_voice, name="voice-warmup", daemon=True).start()
     yield
+    if assistant.cache_info().currsize:
+        await assistant().aclose()
     await bus.close()
     await db.dispose()
 
@@ -73,6 +81,7 @@ def create_app() -> FastAPI:
     for r in (health, auth, graph, library, ingest, browse, voice):
         app.include_router(r.router)
     app.include_router(companion_ws.router)
+    app.include_router(assistant_ws.router)
     return app
 
 

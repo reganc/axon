@@ -1,82 +1,22 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
-import { useMic } from "@/lib/useMic";
-import { useVoiceConfig } from "@/lib/useVoiceConfig";
-import { useWakeWord } from "@/lib/useWakeWord";
-import { transcribe } from "@/lib/voice";
+import { useRef } from "react";
+import { useJarvis } from "@/lib/useJarvis";
 
 interface Props {
   /** Whether Jarvis speaks `say` events aloud (TTS output). */
   speakEnabled: boolean;
   onToggleSpeak: () => void;
-  /** Receives the transcript of a recorded mic clip. */
+  /** Receives each spoken request as text. */
   onText: (text: string) => void;
-  /** Called when the mic opens, so TTS can be cut off (barge-in). */
-  onListenStart?: () => void;
 }
 
-const WAKE_PREF_KEY = "axon.voice.wake";
-
-/** Speaker toggle (TTS), "Hey Jarvis" wake toggle, and a push-to-talk mic. The
- *  wake word arms the same mic capture hands-free. Colors are design tokens. */
-export function VoiceControls({ speakEnabled, onToggleSpeak, onText, onListenStart }: Props) {
-  const cfg = useVoiceConfig();
-  const [wakeOn, setWakeOn] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      setWakeOn(localStorage.getItem(WAKE_PREF_KEY) === "on");
-    }
-  }, []);
-
-  const handleClip = useCallback(
-    async (blob: Blob) => {
-      setTranscribing(true);
-      try {
-        const text = await transcribe(blob);
-        if (text) onText(text);
-      } catch {
-        /* swallow — STT is best-effort */
-      } finally {
-        setTranscribing(false);
-      }
-    },
-    [onText],
-  );
-
-  const mic = useMic(handleClip, cfg.vad);
-  const busyMic = mic.recording || transcribing;
-
-  // Wake fires -> cut off Jarvis and arm the mic (auto-stops on silence).
-  const onWake = useCallback(() => {
-    onListenStart?.();
-    void mic.start();
-  }, [mic, onListenStart]);
-
-  // Suppress wake detection while we're capturing/transcribing (one mic at a time).
-  const wake = useWakeWord(wakeOn && !busyMic, onWake, cfg.wake);
-
-  const toggleWake = () => {
-    setWakeOn((prev) => {
-      const next = !prev;
-      if (typeof window !== "undefined") {
-        localStorage.setItem(WAKE_PREF_KEY, next ? "on" : "off");
-      }
-      return next;
-    });
-  };
-
-  const onMic = () => {
-    if (mic.recording) {
-      mic.stop();
-      return;
-    }
-    onListenStart?.();
-    void mic.start();
-  };
-
-  const wakeListening = wakeOn && wake.active && !busyMic;
+/** Speaker toggle (TTS), "Hey Jarvis" toggle, and a talk button. Listening is the
+ *  same server-side ear as the home screen, here only turning speech into text. */
+export function VoiceControls({ speakEnabled, onToggleSpeak, onText }: Props) {
+  const onTextRef = useRef(onText);
+  onTextRef.current = onText;
+  const j = useJarvis({ onHeard: (text) => onTextRef.current(text) });
+  const listening = j.state.phase === "listening";
 
   return (
     <div className="flex items-center gap-1">
@@ -92,40 +32,29 @@ export function VoiceControls({ speakEnabled, onToggleSpeak, onText, onListenSta
         <SpeakerIcon muted={!speakEnabled} />
       </button>
 
-      {wake.supported && (
-        <button
-          type="button"
-          onClick={toggleWake}
-          aria-pressed={wakeOn}
-          title={
-            wakeOn
-              ? 'Wake word on — say "Jarvis" to talk'
-              : 'Wake word off — enable "Hey Jarvis"'
-          }
-          className={`rounded-md p-1.5 hover:bg-surface-2 ${
-            wakeListening ? "animate-pulse text-accent" : wakeOn ? "text-accent" : "text-muted"
-          }`}
-        >
-          <WakeIcon />
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={j.toggleHandsFree}
+        aria-pressed={j.handsFree}
+        title={
+          j.handsFree ? "Listening for “Hey Jarvis”" : "Turn on “Hey Jarvis”"
+        }
+        className={`rounded-md p-1.5 hover:bg-surface-2 ${
+          j.handsFree ? "text-accent" : "text-muted"
+        }`}
+      >
+        <WakeIcon />
+      </button>
 
       <button
         type="button"
-        onClick={onMic}
-        aria-pressed={mic.recording}
-        title={
-          mic.error ??
-          (mic.recording
-            ? "Listening — click to stop"
-            : transcribing
-              ? "Transcribing…"
-              : "Click to talk")
-        }
+        onClick={() => (listening ? j.stop() : void j.talk())}
+        aria-pressed={listening}
+        title={j.micError ?? (listening ? "Listening — click to cancel" : "Click to talk")}
         className={`rounded-md p-1.5 ${
-          mic.recording
+          listening
             ? "animate-pulse bg-accent text-accent-fg"
-            : mic.error
+            : j.micError
               ? "text-warn"
               : "text-muted hover:bg-surface-2"
         }`}

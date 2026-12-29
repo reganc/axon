@@ -26,7 +26,8 @@ from ...ports import (
     SpineWithNodes,
     Subgraph,
 )
-from ...tables import canonical_nodes, edges, sources, spines
+from ...cloud import child_session
+from ...tables import canonical_nodes, edges, sources, spines, visible
 
 # Columns returned as a Node DTO (embedding is deliberately excluded — it must
 # never ride along in an API response).
@@ -78,6 +79,7 @@ class Content:
             )  # exactly the NodeIn columns; DB defaults the rest
             if embedding is not None:
                 values["embedding"] = embedding
+            values["child_safe"] = child_session.get() or node.origin == "authored"
 
             if existing is None:
                 row = (
@@ -189,6 +191,7 @@ class Content:
         payload.pop("embedding", None)  # seed file ships null; we set the real vector
         if embedding is not None:
             payload["embedding"] = embedding
+        payload["child_safe"] = True  # seed files are authored
         return await self._insert_ignore(canonical_nodes, payload, ["id"])
 
     async def seed_edge(self, record: dict) -> bool:
@@ -216,7 +219,7 @@ class Content:
             row = (
                 await session.execute(
                     select(*_NODE_COLS).where(
-                        canonical_nodes.c.canonical_key == canonical_key
+                        canonical_nodes.c.canonical_key == canonical_key, visible()
                     )
                 )
             ).first()
@@ -226,7 +229,7 @@ class Content:
         self, kinds: list[str] | None = None, limit: int = 100
     ) -> list[Node]:
         """List nodes, optionally filtered by kind — for facet drill-down / browse."""
-        stmt = select(*_NODE_COLS)
+        stmt = select(*_NODE_COLS).where(visible())
         if kinds:
             stmt = stmt.where(canonical_nodes.c.kind.in_(kinds))
         stmt = stmt.order_by(canonical_nodes.c.title).limit(limit)
@@ -254,7 +257,7 @@ class Content:
             "distance"
         )
         stmt = select(*_NODE_COLS, distance).where(
-            canonical_nodes.c.embedding.is_not(None)
+            canonical_nodes.c.embedding.is_not(None), visible()
         )
         if exclude_key is not None:
             stmt = stmt.where(canonical_nodes.c.canonical_key != exclude_key)
@@ -309,7 +312,9 @@ class Content:
 
             node_rows = (
                 await session.execute(
-                    select(*_NODE_COLS).where(canonical_nodes.c.id.in_(collected))
+                    select(*_NODE_COLS).where(
+                        canonical_nodes.c.id.in_(collected), visible()
+                    )
                 )
             ).all()
             nodes = [_row_to_node(r) for r in node_rows]
@@ -365,7 +370,7 @@ class Content:
             seq = [UUID(s) for s in spine._mapping[spines.c.node_sequence]]
             node_rows = (
                 await session.execute(
-                    select(*_NODE_COLS).where(canonical_nodes.c.id.in_(seq))
+                    select(*_NODE_COLS).where(canonical_nodes.c.id.in_(seq), visible())
                 )
             ).all()
             by_id = {

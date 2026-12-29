@@ -4,18 +4,9 @@ Running list of deferred work and feature ideas. Newest at top of each section.
 
 ## Voice
 
-- [x] **"Jarvis" wake word to arm the listener.** Done. An always-on browser
-  `SpeechRecognition` keyword spotter (`frontend/src/lib/useWakeWord.ts`) listens
-  for "jarvis"; on match it barges in on TTS (`stopSpeaking()`) and arms the
-  existing mic capture, which now auto-stops on silence (RMS VAD added to
-  `useMic`) so it's fully hands-free. The transcript routes through the panel's
-  normal answer/interrupt/subject logic. Opt-in via a wake toggle in
-  `VoiceControls` (hidden where the API is unsupported, e.g. Firefox).
-  Follow-ups if wanted: a real on-device wake-word model (Porcupine/openWakeWord)
-  for fewer false fires than browser STT; tunable VAD thresholds in config.
-
-## Self-augmenting library
-
+- [x] **"Hey Jarvis" wake word.** On our own server (openWakeWord + Silero VAD,
+  `backend/app/voice/ear.py`), for the home screen and lessons alike. Replaced the
+  browser's SpeechRecognition, which sent the open mic to Google.
 - [x] **Mine live conversation into the library.** Done. The companion now
   distils a session's learner dialogue back into the graph on WS close.
   `Companion.mine_session` reads the durable conversation, rebuilds a
@@ -35,3 +26,10 @@ Running list of deferred work and feature ideas. Newest at top of each section.
   (today only `discuss` turns are mined — answers live in the learning store, not
   the conversation log); a config flag to disable session mining; surface a
   "distilled N concepts from this chat" status event to the learner.
+
+## Assistant (specs/07) — open
+
+- [ ] Lights, locks, thermostat: nothing on this network controls devices yet. With a
+  hub such as Home Assistant, add its calls as tools in `seams/assistant/tools.py`.
+- [ ] Reminders only ring where Jarvis is open; no push to a phone yet.
+- [ ] Companion socket still takes its token in the URL (it lands in access logs).

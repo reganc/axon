@@ -9,23 +9,37 @@ from __future__ import annotations
 from functools import lru_cache
 
 from . import db
+from .cloud import CloudHealth
 from .config import get_settings
 from .cost import CostController, DbBudgetGate, DbUsageMeter, RoutingPolicy
 from .embeddings import Embedder, build_embedder
+from .seams.assistant import Assistant
+from .seams.assistant.brains import ClaudeBrain, LocalBrain
 from .seams.companion import Companion
 from .seams.companion.cache import RedisDiveCache
 from .seams.companion.llm import LLMGateway
 from .seams.content import Content
-from .seams.identity import JwtAuth
+from .seams.identity import JwtAuth, Profiles
 from .seams.ingestion import Ingestion
 from .seams.learning import Learning
 from .seams.library import Library
 from .voice import KokoroEngine, SttEngine, TtsEngine
+from .voice.ear import EarModels
 
 
 @lru_cache
 def auth() -> JwtAuth:
     return JwtAuth(get_settings())
+
+
+@lru_cache
+def profiles() -> Profiles:
+    return Profiles(db.session_factory())
+
+
+@lru_cache
+def cloud_health() -> CloudHealth:
+    return CloudHealth(get_settings())
 
 
 @lru_cache
@@ -59,7 +73,12 @@ def cost_controller() -> CostController:
 
 @lru_cache
 def llm() -> LLMGateway:
-    return LLMGateway(get_settings(), embedder(), controller=cost_controller())
+    return LLMGateway(
+        get_settings(),
+        embedder(),
+        controller=cost_controller(),
+        health=cloud_health(),
+    )
 
 
 @lru_cache
@@ -78,6 +97,25 @@ def companion() -> Companion:
         settings=get_settings(),
         dive_cache=RedisDiveCache(get_settings().companion_dive_cache_ttl_s),
     )
+
+
+@lru_cache
+def assistant() -> Assistant:
+    s = get_settings()
+    return Assistant(
+        sessionmaker=db.session_factory(),
+        library=library(),
+        local=LocalBrain(s),
+        claude=ClaudeBrain(s) if s.anthropic_api_key else None,
+        health=cloud_health(),
+        controller=cost_controller(),
+        settings=s,
+    )
+
+
+@lru_cache
+def ear_models() -> EarModels:
+    return EarModels(get_settings())
 
 
 @lru_cache

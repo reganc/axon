@@ -1,7 +1,7 @@
 // Client side of the self-hosted voice layer: speak() turns the companion's
-// `say` text into audio via POST /voice/tts and plays clips strictly in order;
-// transcribe() turns a mic clip into text via POST /voice/stt. Voice is
-// best-effort — failures are swallowed so a flaky model never breaks the lesson.
+// `say` text into audio via POST /voice/tts and plays clips strictly in order.
+// Best-effort — failures are swallowed so a flaky model never breaks the lesson.
+// (Listening is lib/listener.ts.)
 import { API_BASE } from "./api";
 import { getToken } from "./auth";
 
@@ -93,7 +93,11 @@ export function speak(text: string): void {
       url = URL.createObjectURL(blob);
       const audio = new Audio(url);
       current = audio;
-      await audio.play().catch(() => {});
+      const started = await audio.play().then(
+        () => true,
+        () => false, // e.g. autoplay blocked: `onended` would never come
+      );
+      if (!started) return;
       if (gen !== generation) {
         audio.pause(); // stopped during play() — make sure it's silent
         return;
@@ -133,19 +137,4 @@ export function stopSpeaking(): void {
   chain = Promise.resolve();
   queued = 0;
   setSpeaking(false);
-}
-
-/** Transcribe a recorded mic clip to text via the STT endpoint. */
-export async function transcribe(blob: Blob): Promise<string> {
-  const ext = blob.type.includes("ogg") ? "ogg" : "webm";
-  const form = new FormData();
-  form.append("audio", blob, `clip.${ext}`);
-  const res = await fetch(`${API_BASE}/voice/stt`, {
-    method: "POST",
-    headers: authHeaders(),
-    body: form,
-  });
-  if (!res.ok) throw new Error(`stt ${res.status}`);
-  const data = (await res.json()) as { text: string };
-  return data.text.trim();
 }

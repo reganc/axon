@@ -140,6 +140,9 @@ function LibraryInner() {
       <header className="mb-5 flex items-center justify-between">
         <h1 className="text-2xl font-semibold text-fg">AXON Library</h1>
         <div className="flex items-center gap-2">
+          <Link href="/" className="px-2 text-sm text-muted hover:text-fg">
+            Jarvis
+          </Link>
           <ThemeToggle />
           <button
             type="button"

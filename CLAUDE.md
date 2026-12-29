@@ -5,7 +5,9 @@ learning system. Instead of courses and tests, learners traverse a knowledge
 graph: an authored or AI-generated **spine** threads through a wider **web** of
 concept nodes, with an always-present **AI companion** that generates content
 live, narrates as it builds, and infers mastery from dialogue rather than gating
-with quizzes. The library is **self-augmenting**: everything generated or
+with quizzes. Around that sits **Jarvis**, a hands-free voice assistant for the whole
+household (lists, reminders, documents and software design, questions, the other
+apps), and he opens lessons too: `specs/07-assistant.md`. The library is **self-augmenting**: everything generated or
 interacted with accretes back into one shared canonical graph.
 
 The full design lives in `specs/00-overview.md` + `specs/01..04`. Read the
@@ -32,8 +34,9 @@ one centralized LLM. The `LLMPort` routes three ways:
 All cloud calls go through the cost-control meter + budget breaker (`app/cost.py`).
 Secrets live only in `.env` (gitignored) — the repo is public.
 
-**Architecture:** modular monolith with **seams**. One backend, six seams
-(`identity`, `content`, `library`, `learning`, `companion`, `ingestion`). Seams
+**Architecture:** modular monolith with **seams**. One backend, seven seams
+(`identity`, `content`, `library`, `learning`, `companion`, `ingestion`,
+`assistant`). Seams
 depend on each other **only through ports** — Python `Protocol`s in
 `app/ports.py` — never on concrete implementations. Define every cross-seam call
 in `ports.py` first, then implement behind it. A seam may import another seam's
@@ -49,7 +52,7 @@ docker compose down -v                 # stop + WIPE the db volume (see Operatio
 docker compose exec api pytest app/tests        # run backend tests in the container
 docker compose exec api ruff check app          # lint
 docker compose exec api ruff format app         # auto-format
-docker compose exec api alembic upgrade head    # apply migrations (baseline = artifacts/schema.sql)
+docker compose run --rm api alembic upgrade head   # apply migrations; build first, the image bakes them (baseline = artifacts/schema.sql)
 docker compose exec api alembic revision --autogenerate -m "msg"   # new migration
 docker compose exec db psql -U "$POSTGRES_USER" "$POSTGRES_DB"      # psql into the db
 ```
@@ -218,7 +221,14 @@ These do not change without explicit discussion:
    The companion may emit a node optimistically (`node.create` with a `temp_id`)
    for instant render, but the canonical id only comes back after
    `canonicalize` (`node.update`). The library, not the stream, is authoritative.
-7. **Everything via config.** No hardcoded secrets, ports, model names, or
+7. **A child never reaches the local model.** The shared `default` model has its
+   refusals removed. `child_session` (`app/cloud.py`) is set for every request and
+   socket of a child profile: only Claude answers, or nobody does, and only
+   `child_safe` nodes are visible (`tables.visible`). New LLM call sites go through
+   `LLMGateway` or `Assistant._brains`; new node queries add `visible()`.
+8. **Jarvis never claims what he didn't do.** Sentences like "I've added it" are held
+   until a tool that backs them has succeeded (`speech.claims`, `Tool.backs`).
+9. **Everything via config.** No hardcoded secrets, ports, model names, or
    thresholds. All knobs go through `config.py` (`AXON_` env prefix).
 
 ## Build order

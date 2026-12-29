@@ -47,6 +47,10 @@ os.environ.pop("AXON_FAST_TIER", None)
 # Never warm the real TTS model inside a test run — voice tests assert that
 # nothing loads models except an explicit synthesize call.
 os.environ["AXON_TTS_WARM_ON_START"] = "false"
+# Tests mint tokens directly; profile tests close this themselves.
+os.environ["AXON_OPEN_TOKENS"] = "true"
+# Never spend money, whatever key the container has.
+os.environ["AXON_ANTHROPIC_API_KEY"] = ""
 
 import httpx  # noqa: E402
 import sqlalchemy as sa  # noqa: E402
@@ -87,8 +91,15 @@ def _bootstrap_test_db() -> None:
             await admin.close()
         conn = await asyncpg.connect(dsn)
         try:
-            empty = await conn.fetchval("SELECT to_regclass('public.canonical_nodes')")
-            if empty is None:
+            # A test DB from before the newest tables holds nothing worth keeping
+            # (the suite truncates it), so rebuild it rather than migrate it.
+            newest = await conn.fetchval("SELECT to_regclass('public.profiles')")
+            old = await conn.fetchval("SELECT to_regclass('public.canonical_nodes')")
+            if newest is None and old is not None:
+                if not db_name.endswith("_test"):
+                    raise RuntimeError(f"refusing to rebuild {db_name!r}")
+                await conn.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+            if newest is None:
                 if schema_path is None:
                     raise RuntimeError(
                         "artifacts/schema.sql not found; cannot provision the test DB"

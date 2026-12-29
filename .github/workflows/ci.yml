@@ -111,6 +111,7 @@ jobs:
       AXON_EMBED_BACKEND: deterministic
       AXON_OLLAMA_BASE_URL: ""
       AXON_JWT_SECRET: e2e-secret
+      AXON_OPEN_TOKENS: "true" # the specs use dev tokens next to a household profile
       E2E_API_BASE: http://localhost:4100
     steps:
       - uses: actions/checkout@v4

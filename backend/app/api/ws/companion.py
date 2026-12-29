@@ -32,6 +32,7 @@ from uuid import UUID
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from ... import bus
+from ...cloud import ModelUnavailable, child_session
 from ...deps import auth, companion, library
 from ...errors import DomainError
 from ...ports import StreamEvent
@@ -74,6 +75,8 @@ async def companion_ws(ws: WebSocket, checkout_id: UUID):
         await ws.close(code=_POLICY_VIOLATION, reason=str(exc))
         return
 
+    # Every task below inherits this: a child's lesson never reaches the local model.
+    child_session.set(principal.profile == "child")
     cid = checkout_id
     inbox: asyncio.Queue = asyncio.Queue()
     turn: asyncio.Task | None = None
@@ -82,8 +85,12 @@ async def companion_ws(ws: WebSocket, checkout_id: UUID):
     level: str | None = None  # transient delivery level for this connection's talk
 
     async def stream(agen) -> None:
-        async for ev in agen:
-            await _send(ws, cid, ev)
+        try:
+            async for ev in agen:
+                await _send(ws, cid, ev)
+        except ModelUnavailable as exc:
+            await _send(ws, cid, StreamEvent(type="say", data={"text": str(exc)}))
+            await _send(ws, cid, StreamEvent(type="done", data={}))
 
     try:
         while True:

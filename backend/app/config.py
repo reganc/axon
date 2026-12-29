@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import logging
+import secrets
 from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+log = logging.getLogger("axon.config")
 
 
 class Settings(BaseSettings):
@@ -36,9 +41,17 @@ class Settings(BaseSettings):
     )
 
     # auth (real impl in Phase 1, lifted from carecore/havencore)
+    # A short or published value is replaced at startup by a random one (below).
     jwt_secret: str = "change-me-dev-only"
     jwt_alg: str = "HS256"
     jwt_expire_min: int = 720
+    # Household profiles (name + PIN). The passwordless POST /auth/token is for
+    # development: it closes by itself once a profile exists, because it hands any
+    # role to anyone who can reach the port. True keeps it open (tests, E2E).
+    open_tokens: bool = False
+    profile_token_expire_min: int = 30 * 24 * 60
+    pin_max_attempts: int = 5
+    pin_lockout_min: int = 5
 
     # inference (Phase 2)
     # fast/local tier -> the centralized llm-app gateway (OpenAI-compatible).
@@ -132,6 +145,22 @@ class Settings(BaseSettings):
         True  # route latency-tolerant cloud work through the Batch API
     )
 
+    # assistant (specs/07): the voice front door for everything outside a lesson
+    home_timezone: str = "America/Chicago"  # used when a device doesn't send its own
+    # Optional: enables the weather tool (Open-Meteo gets these coordinates).
+    home_latitude: float | None = None
+    home_longitude: float | None = None
+    model_assistant: str = "claude-haiku-5-5"  # conversation + tools, cloud lane
+    model_document: str = "claude-sonnet-5-6"  # written documents, cloud lane
+    assistant_max_rounds: int = 4  # tool rounds per spoken request
+    assistant_history_turns: int = 16  # messages of context
+    assistant_history_hours: int = 6  # older talk is a new conversation
+    # The shared search engine (SearXNG, part of llm-app). Asked directly because
+    # the gateway's /v1/search also mixes in fixed news sites and stores pages.
+    searxng_url: str = "http://host.docker.internal:8025"
+    cloud_probe_ok_s: float = 300.0  # trust a working Claude key this long
+    cloud_probe_down_s: float = 60.0  # re-check a failing one this often
+
     # voice I/O (self-hosted, no external services): Piper TTS + faster-whisper
     # STT. Models lazy-load to voice_model_dir (a mounted volume) on first use.
     # Whisper defaults to CPU/int8 so it never contends with the shared Ollama
@@ -164,17 +193,26 @@ class Settings(BaseSettings):
     stt_compute_type: str = "int8"  # "int8" (cpu) | "float16" (cuda)
     stt_beam_size: int = 1
     stt_language: str = "en"
-    # client-side voice tuning, served to the frontend via GET /voice/config so
-    # all tuning lives in one place (this .env), not a frontend rebuild.
-    vad_silence_ms: int = 900  # stop capture after this much trailing silence
-    vad_max_ms: int = 12000  # hard cap on one hands-free capture
-    vad_no_speech_ms: int = 6000  # bail if nothing is said after arming
-    vad_rms_threshold: float = 0.015  # amplitude (0..1) that counts as speech
-    wake_cooldown_ms: int = 2500  # debounce: one "Jarvis" fires once
-    wake_restart_ms: int = 300  # gap before restarting the recognizer
-    wake_phrase: str = "jarvis|jervis|jarvus|jarviss|service"  # accepted, |-sep
+    # The ear (app/voice/ear.py): wake word and end of speech, on this machine.
+    vad_silence_ms: int = 900  # a request ends after this much silence
+    vad_no_speech_ms: int = 6000  # close the window if nothing is said
+    wake_threshold: float = 0.5  # wake-word score that counts; raise if it misfires
+    vad_speech_probability: float = 0.5  # Silero score that counts as speech
+    ear_max_ms: int = 60000  # longest single spoken request
+    wake_model_base_url: str = (
+        "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1"
+    )
+
+
+MIN_SECRET_CHARS = 32
 
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    s = Settings()
+    if len(s.jwt_secret) >= MIN_SECRET_CHARS:
+        return s
+    # The default is in a public repo: anyone could sign themselves an adult's
+    # token with it. Random is safe, and the only cost is signing in again.
+    log.warning("AXON_JWT_SECRET is missing or too short: sign-ins end on restart")
+    return s.model_copy(update={"jwt_secret": secrets.token_urlsafe(48)})
