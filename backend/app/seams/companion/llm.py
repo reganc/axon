@@ -6,8 +6,9 @@
   gateway when no Anthropic key is configured (AXON_LLM_REASON_FALLBACK_TO_FAST).
 - embed         -> the Phase-1 embedder (the box's Ollama nomic-embed-text, 768-d).
 
-Every chat call falls back to a deterministic `FakeLLM` if the live backend
-errors, so a turn never hard-crashes on a flaky model host. Tests inject a
+A failing cloud call falls back to the local gateway, and only then to a
+deterministic `FakeLLM`, so a turn never hard-crashes on a flaky model host. A
+child's session has no fallback at all: see app/cloud.py. Tests inject a
 `FakeLLM` with a scripted handler for fully deterministic companion behaviour.
 """
 
@@ -19,12 +20,17 @@ from collections.abc import AsyncIterator, Callable
 
 import httpx
 
+from ...cloud import CHILD_UNAVAILABLE, CloudHealth, ModelUnavailable, child_session
 from ...config import Settings, get_settings
-from ...cost import CostController, TaskKind, estimate_tokens
+from ...cost import CostController, Routed, TaskKind, estimate_tokens
 from ...embeddings import Embedder, build_embedder
 from ...ports import Msg, Tier
 
 log = logging.getLogger("axon.llm")
+
+
+def _as_local(routed: Routed | None) -> Routed | None:
+    return None if routed is None else Routed(tier="local", model=None)
 
 
 def _as_dicts(msgs: list[Msg]) -> list[dict]:
@@ -152,7 +158,10 @@ class FakeLLM:
     inspecting the prompt (agents tag prompts with `TASK: <name>`)."""
 
     def __init__(self, handler: Callable[[list[Msg]], str] | None = None) -> None:
-        self._handler = handler or (lambda _msgs: "OK")
+        # Heard by a person only when no model at all answers, so it says so.
+        self._handler = handler or (
+            lambda _msgs: "I can't reach my language model right now."
+        )
 
     async def complete(self, msgs: list[Msg], *, model: str | None = None) -> str:
         return self._handler(msgs)
@@ -175,13 +184,15 @@ class LLMGateway:
         fast: GatewayChat | None = None,
         anthropic_chat: AnthropicChat | None = None,
         fake: FakeLLM | None = None,
-        controller: "CostController | None" = None,
+        controller: CostController | None = None,
         role: str = "companion",
+        health: CloudHealth | None = None,
     ) -> None:
         s = settings or get_settings()
         self._s = s
         self._controller = controller
         self._role = role
+        self._health = health
         self._embedder = embedder or build_embedder(s)
         self._fake = fake or FakeLLM()
         # fast/local tier = the centralized llm-app gateway
@@ -202,7 +213,7 @@ class LLMGateway:
     @classmethod
     def scripted(
         cls, handler, embedder: Embedder, settings: Settings | None = None
-    ) -> "LLMGateway":
+    ) -> LLMGateway:
         """A gateway whose chat is a scripted FakeLLM (no live model) but whose
         `embed` uses the given real embedder. For deterministic companion tests."""
         gw = cls(settings, embedder, fake=FakeLLM(handler))
@@ -210,63 +221,106 @@ class LLMGateway:
         gw._anthropic = None
         return gw
 
-    def _backend(self, tier: Tier):
-        if tier == "reason":
-            if self._anthropic is not None:
-                return self._anthropic
-            if not self._s.llm_reason_fallback_to_fast:
-                return self._fake
-        if self._fast is not None:
-            return self._fast
-        return self._fake
+    async def _cloud_up(self) -> bool:
+        if self._anthropic is None:
+            return False
+        return self._health is None or await self._health.available()
+
+    async def _plan(
+        self,
+        tier: Tier,
+        *,
+        task: TaskKind | None,
+        confidence: float | None,
+        checkout_id,
+        user_id,
+        streaming: bool,
+    ) -> tuple[list[tuple[object, str | None]], Routed | None]:
+        """Backends to try in order as (backend, model), and what to meter if the
+        first (cloud) one answers."""
+        cloud = await self._cloud_up()
+        routed: Routed | None = None
+        if task is not None and self._controller is not None:
+            routed = await self._controller.route(
+                task, confidence=confidence, user_id=user_id, checkout_id=checkout_id
+            )
+
+        if child_session.get():
+            if not cloud:
+                raise ModelUnavailable(CHILD_UNAVAILABLE)
+            if routed is None or routed.tier == "local":
+                # Local by policy, or because the budget is spent. Only the first
+                # may move to the cloud; asking about a cloud-only task tells which.
+                if self._controller is not None:
+                    budget = await self._controller.route(
+                        "assistant_child", user_id=user_id, checkout_id=checkout_id
+                    )
+                    if budget.tier == "local":
+                        raise ModelUnavailable(CHILD_UNAVAILABLE)
+                routed = Routed(tier="cloud", model=self._s.model_cheap)
+            return [(self._anthropic, routed.model)], routed
+
+        if routed is not None:
+            use_cloud, model = routed.tier == "cloud", routed.model
+        elif tier == "reason":
+            use_cloud, model = True, None
+        else:
+            # An unnamed fast stream honours fast_tier (narration).
+            use_cloud = streaming and self._s.fast_tier == "cloud"
+            model = self._s.model_cheap
+
+        order: list[tuple[object, str | None]] = []
+        if use_cloud and cloud:
+            order.append((self._anthropic, model))
+        else:
+            routed = None if streaming else _as_local(routed)
+        reason_only = tier == "reason" and task is None
+        if self._fast is not None and (
+            not reason_only or self._s.llm_reason_fallback_to_fast
+        ):
+            order.append((self._fast, None))
+        order.append((self._fake, None))
+        return order, routed
+
+    def _failed(self, backend: object, exc: Exception) -> None:
+        log.warning(
+            "llm call failed on %s (%s)", type(backend).__name__, type(exc).__name__
+        )
+        if backend is self._anthropic and self._health is not None:
+            self._health.failed(exc)
 
     async def complete(
         self,
         msgs: list[Msg],
         tier: Tier,
         *,
-        task: "TaskKind | None" = None,
+        task: TaskKind | None = None,
         confidence: float | None = None,
         checkout_id=None,
         user_id=None,
     ) -> str:
-        # Cost control: when a task is named and a controller is wired, the
-        # controller decides local vs cloud (degrading to local when over budget)
-        # and every cloud call is metered. Otherwise fall back to the raw tier.
-        effective = tier
-        routed = None
-        if task is not None and self._controller is not None:
-            routed = await self._controller.route(
-                task, confidence=confidence, user_id=user_id, checkout_id=checkout_id
-            )
-            effective = "reason" if routed.tier == "cloud" else "fast"
-
-        backend = self._backend(effective)
-        # The router picked the model (e.g. Haiku for ground/extract, Sonnet for
-        # merge_judgment); honor it on the actual call. None -> the backend's own
-        # default (local gateway ignores it; Anthropic uses its configured model).
-        model = routed.model if routed is not None else None
-        try:
-            result = await backend.complete(msgs, model=model)
-        except Exception as exc:  # noqa: BLE001 - degrade, never crash a turn
-            log.warning(
-                "llm complete failed on %s (%s); using fake",
-                type(backend).__name__,
-                exc,
-            )
-            result = await self._fake.complete(msgs)
-
-        if routed is not None:
-            await self._controller.record(
-                task=task,
-                role=self._role,
-                routed=routed,
-                input_tokens=sum(estimate_tokens(m.content) for m in msgs),
-                cached_input_tokens=0,
-                output_tokens=estimate_tokens(result),
-                checkout_id=checkout_id,
-                user_id=user_id,
-            )
+        # Cost control: with a task and a controller, the controller decides local
+        # vs cloud (local when over budget) and the call is metered. Otherwise the
+        # raw tier decides.
+        order, routed = await self._plan(
+            tier,
+            task=task,
+            confidence=confidence,
+            checkout_id=checkout_id,
+            user_id=user_id,
+            streaming=False,
+        )
+        result: str | None = None
+        for backend, model in order:
+            try:
+                result = await backend.complete(msgs, model=model)
+                break
+            except Exception as exc:  # noqa: BLE001 - degrade, never crash a turn
+                self._failed(backend, exc)
+                routed = _as_local(routed)  # the cloud didn't serve this
+        if result is None:
+            raise ModelUnavailable(CHILD_UNAVAILABLE)
+        await self._meter(task, routed, msgs, len(result), checkout_id, user_id)
         return result
 
     async def stream(
@@ -275,55 +329,49 @@ class LLMGateway:
         tier: Tier,
         *,
         raw: bool = False,
-        task: "TaskKind | None" = None,
+        task: TaskKind | None = None,
         checkout_id=None,
         user_id=None,
     ) -> AsyncIterator[str]:
-        backend = self._backend(tier)
-        model: str | None = None
-        routed = None
-        if task is not None and self._controller is not None:
-            # Task-routed stream (e.g. deep_dive -> the reasoning model), budget
-            # gated and metered like any other cloud call. When the router
-            # degrades to local (over budget) or no cloud backend exists, the
-            # stream falls through to the fast lane unmetered.
-            routed = await self._controller.route(
-                task, user_id=user_id, checkout_id=checkout_id
-            )
-            if routed.tier == "cloud" and self._anthropic is not None:
-                backend, model = self._anthropic, routed.model
-            else:
-                routed = None
-        elif (
-            tier == "fast"
-            and self._s.fast_tier == "cloud"
-            and self._anthropic is not None
-        ):
-            # No task named: honor fast_tier so narration streams from the cheap
-            # cloud model instead of the slow local gateway.
-            backend, model = self._anthropic, self._s.model_cheap
+        order, routed = await self._plan(
+            tier,
+            task=task,
+            confidence=None,
+            checkout_id=checkout_id,
+            user_id=user_id,
+            streaming=True,
+        )
         out_chars = 0
-        try:
-            async for chunk in backend.stream(msgs, model=model, raw=raw):
-                out_chars += len(chunk)
-                yield chunk
-        except Exception as exc:  # noqa: BLE001
-            log.warning(
-                "llm stream failed on %s (%s); using fake", type(backend).__name__, exc
-            )
-            async for chunk in self._fake.stream(msgs):
-                yield chunk
-        if routed is not None:
-            await self._controller.record(
-                task=task,
-                role=self._role,
-                routed=routed,
-                input_tokens=sum(estimate_tokens(m.content) for m in msgs),
-                cached_input_tokens=0,
-                output_tokens=max(1, out_chars // 4),
-                checkout_id=checkout_id,
-                user_id=user_id,
-            )
+        for backend, model in order:
+            try:
+                async for chunk in backend.stream(msgs, model=model, raw=raw):
+                    out_chars += len(chunk)
+                    yield chunk
+                break
+            except Exception as exc:  # noqa: BLE001
+                self._failed(backend, exc)
+                if out_chars:
+                    break  # part of the answer is already spoken; don't start over
+                routed = None
+        else:
+            raise ModelUnavailable(CHILD_UNAVAILABLE)
+        await self._meter(task, routed, msgs, out_chars, checkout_id, user_id)
+
+    async def _meter(
+        self, task, routed: Routed | None, msgs, out_chars: int, checkout_id, user_id
+    ) -> None:
+        if routed is None or self._controller is None:
+            return
+        await self._controller.record(
+            task=task or "narration",
+            role=self._role,
+            routed=routed,
+            input_tokens=sum(estimate_tokens(m.content) for m in msgs),
+            cached_input_tokens=0,
+            output_tokens=max(1, out_chars // 4),
+            checkout_id=checkout_id,
+            user_id=user_id,
+        )
 
     async def embed(self, text: str) -> list[float]:
         return await self._embedder.embed(text)

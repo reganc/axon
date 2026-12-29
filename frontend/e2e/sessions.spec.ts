@@ -7,8 +7,9 @@ test("a conversation is durable and the session is resumable", async ({ page }) 
   // talk to the companion — the stream is persisted server-side as it streams
   await page.getByPlaceholder("Teach me about…").fill("durability test topic");
   await page.getByRole("button", { name: "Send" }).click();
-  const say = page.getByText(/some items you might find interesting/i);
-  await expect(say).toBeVisible({ timeout: 20000 });
+  await expect(
+    page.getByTestId("concept-card").filter({ hasText: /durability/i }).first(),
+  ).toBeVisible({ timeout: 20000 });
 
   // back to the home — the session appears under "Continue a session"
   await page.getByRole("link", { name: "Library" }).click();

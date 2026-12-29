@@ -49,9 +49,49 @@ Tier = Literal["fast", "reason"]
 # ---------------------------------------------------------------------------
 # DTOs
 # ---------------------------------------------------------------------------
+ProfileKind = Literal["adult", "child"]
+
+
 class Principal(BaseModel):
     user_id: UUID
     role: Role
+    # Set only on tokens issued after a PIN check; None for a dev token.
+    profile: ProfileKind | None = None
+
+
+class Profile(BaseModel):
+    """A person in the household."""
+
+    id: UUID
+    name: str
+    kind: ProfileKind
+
+
+class Person(BaseModel):
+    """Who the assistant is talking to, and where they are in time."""
+
+    user_id: UUID
+    name: str
+    kind: ProfileKind
+    timezone: str
+
+
+class AssistantEvent(BaseModel):
+    """One event of the assistant's stream. The client speaks `say` and
+    `reminder`, and draws the rest."""
+
+    type: Literal[
+        "say",
+        "tool",
+        "lists",
+        "reminders",
+        "document",
+        "documents",
+        "navigate",
+        "reminder",
+        "done",
+    ]
+    data: dict = Field(default_factory=dict)
 
 
 class NodeIn(BaseModel):
@@ -248,7 +288,9 @@ class StreamEvent(BaseModel):
 # ---------------------------------------------------------------------------
 @runtime_checkable
 class AuthPort(Protocol):
-    def issue_token(self, user_id: UUID, role: Role) -> str: ...
+    def issue_token(
+        self, user_id: UUID, role: Role, profile: ProfileKind | None = None
+    ) -> str: ...
     def verify(self, token: str) -> Principal: ...
     def require(self, principal: Principal, perm: str) -> None: ...
 
@@ -325,6 +367,19 @@ class CompanionPort(Protocol):
     def enrich(
         self, checkout_id: UUID, node_id: UUID
     ) -> AsyncIterator[StreamEvent]: ...
+
+
+@runtime_checkable
+class AssistantPort(Protocol):
+    """Everyday help outside a lesson: conversation, household state, handoffs."""
+
+    def run_turn(self, person: Person, text: str) -> AsyncIterator[AssistantEvent]: ...
+    async def snapshot(self, person: Person) -> list[AssistantEvent]: ...
+    async def pending(self, person: Person) -> list[AssistantEvent]: ...
+    async def tap(
+        self, person: Person, action: str, item_id: int
+    ) -> list[AssistantEvent]: ...
+    async def brain_for(self, person: Person) -> str: ...
 
 
 @runtime_checkable

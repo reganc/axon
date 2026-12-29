@@ -1,8 +1,12 @@
-# AXON — Phase 0 skeleton
+# AXON
 
-A compiling FastAPI scaffold: all six seam contracts (`app/ports.py`), config, async DB,
-Docker Compose, and a smoke test. Every seam ships a stub that returns HTTP 501 with its
-phase label, so the app boots and you can implement seams one at a time without breaking the rest.
+A voice assistant for the household ("Hey Jarvis") and a curiosity-graph learning
+system. FastAPI + Postgres/pgvector + Redis + Next.js, one backend split into seams
+that only talk through `app/ports.py`. Start with `specs/00-overview.md`; the assistant
+is `specs/07-assistant.md`.
+
+First run: open http://localhost:4101, create your own (adult) profile, then add the
+others under **People**.
 
 ## Run locally (no Docker)
 

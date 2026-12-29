@@ -14,7 +14,10 @@ import jwt
 
 from ...config import Settings, get_settings
 from ...errors import AuthError, ForbiddenError
-from ...ports import Principal, Role
+from ...ports import Principal, ProfileKind, Role
+from .profiles import Profiles
+
+__all__ = ["ROLE_PERMS", "VALID_ROLES", "JwtAuth", "Profiles"]
 
 # RBAC matrix. A role holds every permission listed for it.
 ROLE_PERMS: dict[str, set[str]] = {
@@ -43,16 +46,28 @@ class JwtAuth:
     def __init__(self, settings: Settings | None = None) -> None:
         self._s = settings or get_settings()
 
-    def issue_token(self, user_id: UUID | str, role: Role | str = "learner") -> str:
+    def issue_token(
+        self,
+        user_id: UUID | str,
+        role: Role | str = "learner",
+        profile: ProfileKind | None = None,
+    ) -> str:
+        """`profile` marks a token issued after a PIN check. Only the profile login
+        may pass it: it is what the assistant trusts."""
         if role not in VALID_ROLES:
             raise AuthError(f"unknown role: {role!r}")
         now = datetime.now(timezone.utc)
+        minutes = (
+            self._s.profile_token_expire_min if profile else self._s.jwt_expire_min
+        )
         payload = {
             "sub": str(user_id),
             "role": role,
             "iat": int(now.timestamp()),
-            "exp": int((now + timedelta(minutes=self._s.jwt_expire_min)).timestamp()),
+            "exp": int((now + timedelta(minutes=minutes)).timestamp()),
         }
+        if profile:
+            payload["profile"] = profile
         return jwt.encode(payload, self._s.jwt_secret, algorithm=self._s.jwt_alg)
 
     def verify(self, token: str) -> Principal:
@@ -63,7 +78,11 @@ class JwtAuth:
         except jwt.PyJWTError as exc:
             raise AuthError("invalid token") from exc
         try:
-            return Principal(user_id=UUID(claims["sub"]), role=claims["role"])
+            return Principal(
+                user_id=UUID(claims["sub"]),
+                role=claims["role"],
+                profile=claims.get("profile"),
+            )
         except (KeyError, ValueError) as exc:
             raise AuthError("malformed token claims") from exc
 

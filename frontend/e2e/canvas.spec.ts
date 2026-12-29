@@ -20,11 +20,11 @@ test("sending a subject streams companion activity over the WebSocket", async ({
   await checkoutFoundations(page);
   await page.getByPlaceholder("Teach me about…").fill("convolutional networks");
   await page.getByRole("button", { name: "Send" }).click();
-  // Structure/status is suppressed, so the WS round-trip shows as the companion's
-  // narration — a single lead-in line, then the generated titles. This crosses the
-  // real local LLM (plan -> generate), so the timeout is model-sized, not UI-sized.
+  // The generated card is the proof of the round-trip. (The narration line is not:
+  // without a model the next line replaces it within milliseconds.) With a real
+  // model this plans and generates, so the timeout is model-sized, not UI-sized.
   await expect(
-    page.getByText(/some items you might find interesting/i),
+    page.getByTestId("concept-card").filter({ hasText: /convolutional/i }).first(),
   ).toBeVisible({ timeout: 45000 });
 });
 

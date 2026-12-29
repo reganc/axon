@@ -19,6 +19,7 @@ import json
 import logging
 
 from ... import bus
+from ...cloud import child_session
 
 log = logging.getLogger("axon.companion.cache")
 
@@ -33,7 +34,10 @@ def dive_key(
     dig deeper generates a genuinely deeper pass instead of replaying the
     first one."""
     digest = hashlib.sha1(content.encode("utf-8")).hexdigest()[:12]
-    return f"axon:dive:{node_id}:{level or 'default'}:{band}:d{depth}:{digest}"
+    audience = "child:" if child_session.get() else ""  # never replay an adult's
+    return (
+        f"axon:dive:{audience}{node_id}:{level or 'default'}:{band}:d{depth}:{digest}"
+    )
 
 
 class RedisDiveCache:

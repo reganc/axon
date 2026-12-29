@@ -244,7 +244,7 @@ async def test_gateway_meters_a_tagged_cloud_call():
         controller=controller,
     )
     gw._fast = None
-    gw._anthropic = None
+    gw._anthropic = FakeLLM(lambda _m: "OK")  # stands in for the cloud
     cid, uid = uuid4(), uuid4()
 
     out = await gw.complete(

@@ -8,6 +8,7 @@ import time
 
 from fastapi import APIRouter, Depends, Query
 
+from ...cloud import child_session
 from ...deps import library
 from ...ports import Facets, Principal
 from ..security import require_perm
@@ -23,6 +24,8 @@ async def facets(
     fresh: bool = Query(False, description="bypass the short-lived cache"),
     _: Principal = Depends(require_perm("graph:read")),
 ):
+    if child_session.get():  # a different, smaller view: never the shared cache
+        return await library().facets()
     now = time.monotonic()
     if not fresh and _cache["facets"] is not None and now - _cache["at"] < _CACHE_TTL:
         return _cache["facets"]

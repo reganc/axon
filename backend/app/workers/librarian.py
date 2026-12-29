@@ -27,14 +27,14 @@ _CAND = "locked = false AND origin IN ('ai_generated','ai_extended') AND embeddi
 
 _PAIRS_SQL = text(
     f"""
-    WITH cand AS (SELECT id, embedding, version, confidence FROM canonical_nodes WHERE {_CAND})
+    WITH cand AS (SELECT id, embedding, version, confidence, child_safe FROM canonical_nodes WHERE {_CAND})
     SELECT a.id AS a_id, b.id AS b_id,
            a.version AS a_ver, b.version AS b_ver,
            a.confidence AS a_conf, b.confidence AS b_conf
     FROM cand a
     JOIN LATERAL (
         SELECT id, embedding, version, confidence FROM cand c
-        WHERE c.id <> a.id ORDER BY a.embedding <=> c.embedding LIMIT 1
+        WHERE c.id <> a.id AND c.child_safe = a.child_safe ORDER BY a.embedding <=> c.embedding LIMIT 1
     ) b ON TRUE
     WHERE (a.embedding <=> b.embedding) <= :td
     """

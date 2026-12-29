@@ -17,8 +17,12 @@ from sqlalchemy import (
     Table,
     Text,
     text,
+    true,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP, UUID
+from sqlalchemy.sql.elements import ColumnElement
+
+from .cloud import child_session
 
 from pgvector.sqlalchemy import Vector
 
@@ -67,6 +71,7 @@ canonical_nodes = Table(
     Column("version", Integer, nullable=False, server_default=text("1")),
     Column("quality_signals", JSONB, nullable=False, server_default=text("'{}'")),
     Column("attributes", JSONB, nullable=False, server_default=text("'{}'")),  # Phase 5
+    Column("child_safe", Boolean, nullable=False, server_default=text("false")),
     Column("created_at", TIMESTAMP(timezone=True), server_default=text("now()")),
     Column("updated_at", TIMESTAMP(timezone=True), server_default=text("now()")),
 )
@@ -175,7 +180,102 @@ usage_events = Table(
     Column("user_id", UUID(as_uuid=True)),
 )
 
+
+def _ts(name: str, **kw) -> Column:
+    return Column(name, TIMESTAMP(timezone=True), **kw)
+
+
+def _serial() -> Column:
+    return Column("id", BigInteger, primary_key=True, autoincrement=True)
+
+
+# The assistant (specs/07).
+profiles = Table(
+    "profiles",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("pin_hash", Text, nullable=False),
+    Column("failed_attempts", Integer, nullable=False, server_default=text("0")),
+    _ts("locked_until"),
+    _ts("created_at", server_default=text("now()")),
+)
+
+household_items = Table(
+    "household_items",
+    metadata,
+    _serial(),
+    Column("list_name", Text, nullable=False),
+    Column("text", Text, nullable=False),
+    Column("done", Boolean, nullable=False, server_default=text("false")),
+    Column("added_by", UUID(as_uuid=True)),
+    _ts("created_at", server_default=text("now()")),
+)
+
+reminders = Table(
+    "reminders",
+    metadata,
+    _serial(),
+    Column("user_id", UUID(as_uuid=True), nullable=False),
+    Column("text", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    _ts("due_at", nullable=False),
+    Column("repeat", Text, nullable=False, server_default=text("'none'")),
+    Column("timezone", Text, nullable=False),
+    Column("active", Boolean, nullable=False, server_default=text("true")),
+    _ts("announced_at"),
+    _ts("created_at", server_default=text("now()")),
+)
+
+assistant_memories = Table(
+    "assistant_memories",
+    metadata,
+    _serial(),
+    Column("user_id", UUID(as_uuid=True), nullable=False),
+    Column("fact", Text, nullable=False),
+    _ts("created_at", server_default=text("now()")),
+)
+
+assistant_turns = Table(
+    "assistant_turns",
+    metadata,
+    _serial(),
+    Column("user_id", UUID(as_uuid=True), nullable=False),
+    Column("role", Text, nullable=False),
+    Column("text", Text, nullable=False),
+    # Tools this answer used: [{name, args, result, ok}]
+    Column("calls", JSONB, nullable=False, server_default=text("'[]'")),
+    _ts("ts", server_default=text("now()")),
+)
+
+assistant_documents = Table(
+    "assistant_documents",
+    metadata,
+    _serial(),
+    Column("user_id", UUID(as_uuid=True), nullable=False),
+    Column("title", Text, nullable=False),
+    Column("body", Text, nullable=False),
+    _ts("created_at", server_default=text("now()")),
+    _ts("updated_at", server_default=text("now()")),
+)
+
+
+def visible() -> ColumnElement[bool]:
+    """Which nodes the current caller may see. A child sees authored content and
+    what children's own sessions made (always by Claude); an adult's lessons are
+    written by an unfiltered model and may hold private talk."""
+    return canonical_nodes.c.child_safe if child_session.get() else true()
+
+
 __all__ = [
+    "visible",
+    "profiles",
+    "household_items",
+    "reminders",
+    "assistant_memories",
+    "assistant_turns",
+    "assistant_documents",
     "metadata",
     "sources",
     "canonical_nodes",

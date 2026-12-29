@@ -46,6 +46,9 @@ TaskKind = Literal[
     "merge_judgment",
     "ground",  # reasoning cloud
     "deep_dive",  # depth>0 explanations — the strong reasoning model
+    "assistant",  # everyday conversation + tools (follows fast_tier)
+    "assistant_child",  # the same for a child profile: never the local model
+    "document",  # a written document (design doc, plan)
 ]
 
 Tier = Literal["local", "cloud"]
@@ -62,12 +65,13 @@ _LOCAL_TASKS = {
     "embed",
     "draft",
     "hook",
+    "assistant",
 }
 _ESCALATABLE = {"draft", "hook"}  # a weak local draft may earn a cloud pass
 # Fast-tier *chat* tasks: redirected to the cheap cloud model when
 # settings.fast_tier == "cloud". Excludes embed (always Ollama) and recall
 # (scheduling, not an LLM chat call).
-_FAST_CHAT_TASKS = {"narration", "ask", "discuss", "draft", "hook"}
+_FAST_CHAT_TASKS = {"narration", "ask", "discuss", "draft", "hook", "assistant"}
 # cloud task -> (settings field holding the model id, batchable). Each task names
 # its own model so cheap/structuring work (extract/classify/curate/plan) and
 # research grounding run on Haiku, while merge_judgment — which permanently
@@ -82,11 +86,16 @@ _CLOUD_TASKS: dict[str, tuple[str, bool]] = {
     # A learner explicitly asking to go deeper is the one talk path where model
     # quality is the product — the cheap tiers' ceiling is what "shallow" means.
     "deep_dive": ("model_reason", False),
+    "assistant_child": ("model_assistant", False),
+    "document": ("model_document", False),
 }
 
-# Representative $/Mtok (input, output) — mid-2026 order of magnitude; the policy
-# is rate-independent, only the constants move. Cached input ≈ 10% of input.
+# $/Mtok (input, output) from Anthropic's pricing page, 2026-12-29 (prompts under
+# 100K tokens for Haiku 5.5). Cached input ≈ 10% of input (less on newer models).
 _RATES: dict[str, tuple[float, float]] = {
+    "claude-haiku-5-5": (0.1, 0.5),
+    "claude-sonnet-5-6": (2.0, 10.0),
+    "claude-opus-5-6": (4.0, 20.0),
     "claude-haiku-4-5": (1.0, 5.0),
     "claude-sonnet-4-6": (3.0, 15.0),
     "claude-opus-4-6": (5.0, 25.0),
@@ -143,7 +152,12 @@ class RoutingPolicy:
             # Opt-in: run the fast tier on the cheap cloud model instead of the
             # slow local 14B. The budget breaker still degrades this to local.
             if self._s.fast_tier == "cloud" and task in _FAST_CHAT_TASKS:
-                return Routed(tier="cloud", model=self._s.model_cheap, batch=False)
+                model = (
+                    self._s.model_assistant
+                    if task == "assistant"
+                    else self._s.model_cheap
+                )
+                return Routed(tier="cloud", model=model, batch=False)
             return Routed(tier="local", model=None, batch=False)
         model_field, batchable = _CLOUD_TASKS[task]
         model = getattr(self._s, model_field)

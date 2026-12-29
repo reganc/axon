@@ -3,9 +3,9 @@ import { useEffect, useId, useState } from "react";
 
 /** Renders Mermaid source to SVG, lazy-loading the (large) mermaid library only
  *  when a diagram is actually shown. `securityLevel: "strict"` sanitizes the
- *  output; the source is already server-validated. Renders nothing on failure
- *  rather than an error box. */
-export function Mermaid({ code }: { code: string }) {
+ *  output. If the source doesn't parse, shows nothing, or the source itself with
+ *  `showSource` (documents, where nothing has checked it). */
+export function Mermaid({ code, showSource = false }: { code: string; showSource?: boolean }) {
   const reactId = useId().replace(/[^a-zA-Z0-9]/g, "");
   const [svg, setSvg] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -23,6 +23,8 @@ export function Mermaid({ code }: { code: string }) {
         mermaid.initialize({
           startOnLoad: false,
           securityLevel: "strict",
+          // otherwise mermaid leaves its own error drawing on the page, for good
+          suppressErrorRendering: true,
           theme: dark ? "dark" : "neutral",
         });
         const { svg } = await mermaid.render(`mmd-${reactId}`, code);
@@ -36,7 +38,12 @@ export function Mermaid({ code }: { code: string }) {
     };
   }, [code, reactId]);
 
-  if (failed) return null;
+  if (failed)
+    return showSource ? (
+      <pre>
+        <code>{code}</code>
+      </pre>
+    ) : null;
   if (!svg) return <p className="text-xs italic text-muted">Drawing…</p>;
   return (
     // mermaid renders with securityLevel:"strict", which sanitizes the SVG

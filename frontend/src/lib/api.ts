@@ -1,6 +1,5 @@
 // The single place `fetch` is used. All backend HTTP goes through here.
 import { getToken, clearSession } from "./auth";
-import type { VoiceConfig } from "./config";
 import type {
   Checkout,
   CheckoutSummary,
@@ -8,6 +7,8 @@ import type {
   Facets,
   NodeDTO,
   NodeState,
+  Profile,
+  ProfileKind,
   Role,
   SpineSummary,
   SpineWithNodes,
@@ -19,11 +20,16 @@ import type {
 // reached (localhost, a LAN IP, Tailscale, …) so the app works from any origin
 // without a per-host rebuild. An explicit env override always wins; the port is
 // the backend's AXON_API_PORT (4100), overridable for non-standard setups.
+// Over https (`tailscale serve`, which phones need before they allow the mic) the
+// TLS port can't also be 4100, because docker already publishes the API there.
 const API_PORT = process.env.NEXT_PUBLIC_AXON_API_PORT ?? "4100";
+const HTTPS_API_PORT = process.env.NEXT_PUBLIC_AXON_HTTPS_API_PORT ?? "4110";
 
 function defaultApiBase(): string {
   if (typeof window !== "undefined") {
-    return `${window.location.protocol}//${window.location.hostname}:${API_PORT}`;
+    const { protocol, hostname } = window.location;
+    const port = protocol === "https:" ? HTTPS_API_PORT : API_PORT;
+    return `${protocol}//${hostname}:${port}`;
   }
   return `http://localhost:${API_PORT}`;
 }
@@ -65,7 +71,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
   const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
-  if (res.status === 401 && typeof window !== "undefined") {
+  // A wrong PIN is also a 401, but says nothing about the current session.
+  if (res.status === 401 && path !== "/auth/login" && typeof window !== "undefined") {
     // Stale/expired/invalid token: drop it and bounce to login rather than
     // stranding the user on a guarded page where every call 401s. AuthGuard
     // only checks token *presence*, so it can't recover from a bad token alone.
@@ -94,6 +101,27 @@ export async function issueToken(userId: string, role: Role): Promise<string> {
   });
   return token;
 }
+
+export interface SignIn {
+  token: string;
+  role: Role;
+  profile: Profile;
+}
+
+export const getProfiles = () =>
+  request<{ profiles: Profile[]; open_tokens: boolean }>("/auth/profiles");
+
+export const signIn = (profileId: string, pin: string) =>
+  request<SignIn>("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ profile_id: profileId, pin }),
+  });
+
+export const createProfile = (name: string, kind: ProfileKind, pin: string) =>
+  request<SignIn>("/auth/profiles", {
+    method: "POST",
+    body: JSON.stringify({ name, kind, pin }),
+  });
 
 export const listSpines = () => request<SpineSummary[]>("/graph/spines");
 
@@ -142,7 +170,5 @@ export const listCheckouts = () => request<CheckoutSummary[]>("/library/checkout
 
 export const getConversation = (checkoutId: string) =>
   request<StreamEvent[]>(`/library/checkout/${checkoutId}/conversation`);
-
-export const getVoiceConfig = () => request<VoiceConfig>("/voice/config");
 
 export { ApiError };

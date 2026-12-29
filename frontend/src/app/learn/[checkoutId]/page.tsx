@@ -11,6 +11,8 @@ import { LevelSelector } from "@/components/LevelSelector";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { getConversation, getSpine } from "@/lib/api";
 import type { DeliveryLevel } from "@/lib/types";
+import { getSession } from "@/lib/auth";
+import { takeLesson } from "@/lib/lesson";
 import { useCompanionStream } from "@/lib/useCompanionStream";
 import { speak, stopSpeaking } from "@/lib/voice";
 import { type GNode, useGraphStore } from "@/store/graphStore";
@@ -28,7 +30,9 @@ function LearnInner({ checkoutId }: { checkoutId: string }) {
   const [speakEnabled, setSpeakEnabled] = useState(false);
   const [view, setView] = useState<View>("cards");
   const [openId, setOpenId] = useState<string | null>(null);
-  const [level, setLevelState] = useState<DeliveryLevel | null>(null);
+  const [level, setLevelState] = useState<DeliveryLevel | null>(() =>
+    getSession()?.profile?.kind === "child" ? "kid" : null,
+  );
   // Mirror openId into a ref so the stable onSay callback always sees the
   // current card without re-subscribing the socket.
   const openIdRef = useRef<string | null>(null);
@@ -91,6 +95,14 @@ function LearnInner({ checkoutId }: { checkoutId: string }) {
   useEffect(() => {
     setLevel(level);
   }, [level, setLevel]);
+
+  // Opened by asking Jarvis: begin right away, and keep talking.
+  useEffect(() => {
+    const subject = connected ? takeLesson(checkoutId) : null;
+    if (!subject) return;
+    setSpeakEnabled(true);
+    sendSubject(subject);
+  }, [connected, checkoutId, sendSubject]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -167,8 +179,12 @@ function LearnInner({ checkoutId }: { checkoutId: string }) {
 
   return (
     <div className="flex h-screen flex-col">
-      <header className="flex items-center justify-between border-b border-border bg-surface px-4 py-2">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-2">
         <div className="flex items-center gap-2 text-sm">
+          <Link href="/" className="text-muted hover:text-fg">
+            Jarvis
+          </Link>
+          <span className="text-muted">/</span>
           <Link href="/library" className="text-muted hover:text-fg">
             Library
           </Link>

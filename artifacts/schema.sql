@@ -46,6 +46,7 @@ CREATE TABLE canonical_nodes (
     version          INT  NOT NULL DEFAULT 1,
     quality_signals  JSONB NOT NULL DEFAULT '{}', -- engagement / confusion / upvotes, accreted from interactions
     attributes       JSONB NOT NULL DEFAULT '{}', -- Phase 5: type-specific data (person/artifact/question/…)
+    child_safe       BOOLEAN NOT NULL DEFAULT false, -- shown to child profiles: authored, or made in a child's session
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -170,3 +171,71 @@ CREATE TABLE usage_events (
 );
 CREATE INDEX idx_usage_user_ts ON usage_events (user_id, ts DESC);
 CREATE INDEX idx_usage_ts ON usage_events (ts DESC);
+
+-- ----------------------------------------------------------------------------
+--  ASSISTANT (specs/07) — the household: people, lists, reminders, documents.
+--  profiles.id doubles as users.id, so lessons and the assistant share a person.
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS profiles (
+    id              UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    name            TEXT NOT NULL,
+    kind            TEXT NOT NULL CHECK (kind IN ('adult', 'child')),
+    pin_hash        TEXT NOT NULL,
+    failed_attempts INT NOT NULL DEFAULT 0,
+    locked_until    TIMESTAMPTZ,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_name ON profiles (lower(name));
+
+CREATE TABLE IF NOT EXISTS household_items (      -- shared by everyone at home
+    id         BIGSERIAL PRIMARY KEY,
+    list_name  TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    done       BOOLEAN NOT NULL DEFAULT false,
+    added_by   UUID REFERENCES profiles(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_items_list ON household_items (list_name, id);
+
+CREATE TABLE IF NOT EXISTS reminders (            -- one person's
+    id         BIGSERIAL PRIMARY KEY,
+    user_id    UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    text       TEXT NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('timer', 'reminder')),
+    due_at     TIMESTAMPTZ NOT NULL,
+    repeat     TEXT NOT NULL DEFAULT 'none'
+               CHECK (repeat IN ('none', 'daily', 'weekdays', 'weekly')),
+    timezone   TEXT NOT NULL,
+    active     BOOLEAN NOT NULL DEFAULT true,
+    announced_at TIMESTAMPTZ,  -- sent, not yet confirmed by a device
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders (user_id, due_at) WHERE active;
+
+CREATE TABLE IF NOT EXISTS assistant_memories (   -- what a person asked to be kept
+    id         BIGSERIAL PRIMARY KEY,
+    user_id    UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    fact       TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_memories_user ON assistant_memories (user_id, id);
+
+CREATE TABLE IF NOT EXISTS assistant_turns (
+    id      BIGSERIAL PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    role    TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    text    TEXT NOT NULL,
+    calls   JSONB NOT NULL DEFAULT '[]',
+    ts      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_turns_user ON assistant_turns (user_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS assistant_documents (
+    id         BIGSERIAL PRIMARY KEY,
+    user_id    UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    title      TEXT NOT NULL,
+    body       TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_documents_user ON assistant_documents (user_id, id DESC);

@@ -5,7 +5,7 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 
 export const metadata: Metadata = {
   title: "AXON",
-  description: "A curiosity-graph learning system",
+  description: "Jarvis: a voice assistant for the household, and for learning",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
