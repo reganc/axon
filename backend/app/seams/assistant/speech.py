@@ -83,13 +83,66 @@ _OURS = re.compile(
 )
 
 
-def claims(sentence: str) -> Literal["action", "state", None]:
-    """What a sentence says was done. "action": Jarvis did or will do it ("I've
-    added milk"). "state": it is so ("your timer is set"), which reading a list
-    also establishes. None: nothing that needs a tool behind it."""
+# Said and not done: "I'll check." with nothing checked.
+_PROMISE = re.compile(
+    r"\b(?:I(?:'ll| will)|let me)(?: just| quickly)? (?:check|look|find out|search)\b"
+    r"(?! forward)"
+    r"|\b(?:I'm|I am) (?:checking|looking|searching)\b(?! forward)",
+    re.IGNORECASE,
+)
+_PROPOSAL = re.compile(
+    r"\bI(?:'ll| will)(?: just)? (?:propose|restart)\b", re.IGNORECASE
+)
+# "Your apps are running smoothly": only a look at them can say so. Kept narrow, so
+# "everything is going to be okay" and an app being designed are left alone.
+_STATUS = re.compile(
+    r"\b(?:(?:your|the|all|all your|other|your other) (?:apps|servers)"
+    r"|your (?:services|systems))(?:'re| (?:are|look|seem|report|have))\b[^.?!]*?"
+    r"\b(?:running|up|down|fine|good|great|well|ok|okay|healthy|online|offline|"
+    r"smooth(?:ly)?|normal(?:ly)?|operational|working|responding|problems?|issues?)\b"
+    r"|\ball systems (?:are )?(?:operational|online|normal|up|running|go)\b"
+    r"|\beverything(?:'s| is) (?:up and running|running|online|operational)\b"
+    r"|\b(?:no|any) (?:problems|issues) with (?:your|the|any) (?:apps|servers)\b",
+    re.IGNORECASE,
+)
+_HEDGED = re.compile(
+    r"\b(?:if|whether|when|once|can't|cannot|couldn't|don't know|not sure|unable)\b|\?",
+    re.IGNORECASE,
+)
+
+Claim = Literal["action", "state", "status", "proposal", "promise", None]
+
+
+_ASKS = re.compile(
+    r"\?|\b(?:tell me|let me know|once you|if you (?:tell|give)|please specify|"
+    r"need to know|haven't (?:told|said))\b",
+    re.IGNORECASE,
+)
+_WILL = re.compile(r"\bI(?:'ll| will)\b")
+
+
+def asks_back(sentence: str) -> bool:
+    """Needs something from the person first: "Tell me how long and I'll set it"."""
+    return bool(_ASKS.search(sentence.replace("’", "'")))
+
+
+def claims(sentence: str) -> Claim:
+    """What a sentence says is so. "action": Jarvis did or will do it ("I've
+    added milk"). "state": it was done ("your timer is set"), which reading a list
+    also establishes. "status": how the person's apps are doing. "proposal": a
+    restart was put up for approval. "promise": he will look, now. None: nothing
+    that needs a tool behind it."""
     text = sentence.replace("’", "'")
+    if _PROPOSAL.search(text):
+        return "proposal"
+    if asks_back(text):
+        text = _WILL.sub("", text)  # only if they answer; "I've added…" still counts
     if _ACTION.search(text):
         return "action"
+    if _PROMISE.search(text):
+        return "promise"
+    if _STATUS.search(text) and not _HEDGED.search(text):
+        return "status"
     return "state" if _STATE.search(text) and _OURS.search(text) else None
 
 

@@ -23,14 +23,16 @@ from ...config import Settings, get_settings
 from ...cost import CostController, Routed, TaskKind
 from ...ports import AssistantEvent, LibraryPort, Person
 from .brains import Brain, Call, Message, Usage
-from .prompts import UNDONE, document_prompt, system_prompt
+from .lookups import is_command, lookups
+from .prompts import ORDERED, UNCHECKED, UNDONE, document_prompt, system_prompt
 from .services import Services
-from .speech import Sentences, claims, is_stop, speakable
+from .speech import Sentences, asks_back, claims, is_stop, speakable
 from .store import Store
 from .tools import (
     TOOLS,
     Context,
     lists_event,
+    made_true,
     reminders_event,
     run_tool,
     spoken_time,
@@ -43,6 +45,7 @@ __all__ = ["Assistant", "is_stop"]
 
 NO_MODEL = "I can't reach my language model right now."
 NOT_DONE = "I haven't done that yet. Could you ask me once more?"
+NOT_CHECKED = "I haven't been able to check that. Could you ask me once more?"
 DONE = "Done."
 LOST = "Sorry, I lost that. Could you say it again?"
 MAX_TEXT = 4000
@@ -179,6 +182,25 @@ class Assistant:
         specs = [t.spec() for t in tools_for(person)]
         backed: set[str | None] = {None}  # claims the tools so far make true
         corrected = answered = False
+        command = is_command(text)
+        said: set[str] = set()
+
+        def speakable_now(s: str) -> bool:
+            # "Set a timer" once got "it's still running": wait for a tool.
+            return claims(s) in backed and (bool(used) or not command)
+
+        allowed = {t.name for t in tools_for(person)}
+        if "app_status" not in allowed:
+            backed.add("status")  # a child has no apps to be wrong about
+        first = [
+            Call(f"look_{i}", name, args)
+            for i, (name, args) in enumerate(lookups(text))
+            if name in allowed
+        ]
+        if first:
+            messages.append(Message("assistant", calls=tuple(first)))
+            async for ev in self._run_all(ctx, first, used, messages, backed):
+                yield ev
 
         for round_no in range(self._s.assistant_max_rounds + 1):
             final = round_no == self._s.assistant_max_rounds
@@ -199,9 +221,10 @@ class Assistant:
                     else:
                         raw_text += part
                         for s in sentences.feed(part):
-                            if held or claims(s) not in backed:
+                            if held or not speakable_now(s):
                                 held.append(s)
-                            else:
+                            elif s not in said:  # a second try may repeat itself
+                                said.add(s)
                                 answered = True
                                 yield _say(s)
             except (asyncio.CancelledError, GeneratorExit):
@@ -227,9 +250,10 @@ class Assistant:
                 continue
             await self._meter("assistant", person, routed, usage)
             for s in sentences.flush():
-                if held or claims(s) not in backed:
+                if held or not speakable_now(s):
                     held.append(s)
-                else:
+                elif s not in said:
+                    said.add(s)
                     answered = True
                     yield _say(s)
 
@@ -237,32 +261,52 @@ class Assistant:
                 Message("assistant", raw_text, calls=tuple(calls), raw=usage.raw)
             )
             if calls and not final:
-                for call in calls:
-                    tool = TOOLS.get(call.name)
-                    if tool:
-                        yield AssistantEvent(type="tool", data={"label": tool.label})
-                    result, ok = await self._run(ctx, call, used)
-                    if ok and tool:
-                        backed |= {tool.backs} | (
-                            {"state"} if tool.backs == "action" else set()
-                        )
-                    messages.append(Message("tool", result, call=call, failed=not ok))
-                    for ev in ctx.events:
-                        yield ev
-                    ctx.events.clear()
+                async for ev in self._run_all(ctx, calls, used, messages, backed):
+                    yield ev
                 continue
-            if any(claims(s) not in backed for s in held):
+            if first and answered:
+                # The question is answered; an offer tacked on can just be dropped.
+                held = [
+                    s for s in held if claims(s) not in {"promise", "proposal"} - backed
+                ]
+            unbacked = {claims(s) for s in held} - backed
+            asked = any(asks_back(s) for s in held)
+            if unbacked or (command and not used and not asked):
+                only_looked = unbacked == {"status"}
                 if corrected or final:
-                    yield _say(NOT_DONE)
+                    yield _say(NOT_CHECKED if only_looked else NOT_DONE)
                     return
                 corrected = True
-                messages.append(Message("user", UNDONE))
+                nudge = ORDERED if command and not used else UNDONE
+                messages.append(Message("user", UNCHECKED if only_looked else nudge))
                 continue
             for s in held:
-                yield _say(s)
+                if s not in said:
+                    yield _say(s)
             if not (held or answered):  # silence would sound like a crash
                 yield _say(DONE if "action" in backed else LOST)
             return
+
+    async def _run_all(
+        self,
+        ctx: Context,
+        calls: list[Call],
+        used: list[dict],
+        messages: list[Message],
+        backed: set[str | None],
+    ) -> AsyncIterator[AssistantEvent]:
+        """Run tools in order, adding to the turn's `messages` and what is `backed`."""
+        for call in calls:
+            tool = TOOLS.get(call.name)
+            if tool:
+                yield AssistantEvent(type="tool", data={"label": tool.label})
+            result, ok = await self._run(ctx, call, used)
+            if ok and tool:
+                backed |= made_true(tool)
+            messages.append(Message("tool", result, call=call, failed=not ok))
+            for ev in ctx.events:
+                yield ev
+            ctx.events.clear()
 
     async def _run(
         self, ctx: Context, call: Call, used: list[dict]

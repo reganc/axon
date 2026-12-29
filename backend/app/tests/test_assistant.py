@@ -15,8 +15,9 @@ from app.cloud import CHILD_UNAVAILABLE
 from app.config import Settings
 from app.cost import Routed
 from app.ports import Checkout, Person
-from app.seams.assistant import DONE, NOT_DONE, Assistant
+from app.seams.assistant import DONE, NOT_CHECKED, NOT_DONE, Assistant
 from app.seams.assistant.brains import Call, ClaudeBrain, LocalBrain, Message, Usage
+from app.seams.assistant.lookups import is_command, lookups
 from app.seams.assistant.services import Services
 from app.seams.assistant.speech import (
     Sentences,
@@ -61,12 +62,30 @@ def test_speakable_drops_what_a_voice_would_spell_out():
         ("You'll be reminded tomorrow at 4.", "action"),
         ("I'll remind you at seven.", "action"),
         ("Let's open an interactive lesson.", "action"),
+        ("I'll check how your apps are doing.", "promise"),
+        ("Let me look that up.", "promise"),
+        ("I'll propose a restart to clear it up.", "proposal"),
+        ("I'll restart nexus once you approve it.", "proposal"),
+        ("Tell me how long it should run and I'll set it up.", None),
+        ("I've added milk, let me know if you need more.", "action"),
         ("Your reminder is set.", "state"),
         ("Milk has been added to the list.", "state"),
         ("The timer is set for ten minutes.", "state"),
         ("Eggs are now marked as done.", "state"),
         ("Milk and eggs are now on the shopping list.", "state"),
         ("Nexus has been restarted.", "state"),
+        ("Your apps are running smoothly.", "status"),
+        ("All your apps are up and running.", "status"),
+        ("Everything's running fine.", "status"),
+        ("Everything's fine, don't worry.", None),
+        ("Everything is going to be okay.", None),
+        ("All the systems are working together to keep you healthy.", None),
+        ("I'm looking forward to it.", None),
+        ("Your other apps report no problems.", "status"),
+        ("There are no issues with your servers.", "status"),
+        ("I can't tell whether your apps are running.", None),
+        ("If the services are down, the queue holds the work.", None),
+        ("Your app is fine with a single database.", None),
         ("A baby kangaroo is called a joey.", None),
         ("Water is turned into steam.", None),
         ("The play is set in Verona.", None),
@@ -325,6 +344,145 @@ async def test_an_invented_action_is_corrected_then_admitted(make):
 
     stubborn = Script(["I've set a timer."], ["The timer is set."])
     assert _said(await _turn(make(stubborn), p)) == [NOT_DONE]
+
+
+@requires_db
+async def test_app_status_is_never_made_up(make):
+    """The first real question asked got "Your apps are running smoothly.",
+    with nothing looked up."""
+    hub = {"apps": [{"title": "Nexus", "up": False}, {"title": "Mentat", "up": True}]}
+    reply = {"result": {"content": [{"type": "text", "text": json.dumps(hub)}]}}
+    brain = Script(
+        ["Your apps are running smoothly."],
+        [("app_status", {})],
+        ["Nexus is down. Your other apps are fine."],
+    )
+    a = make(brain, handle=lambda r: httpx.Response(200, json=reply))
+    p = await _person()
+    said = _said(await _turn(a, p, "Good morning"))
+    assert said == ["Nexus is down.", "Your other apps are fine."]
+    assert "app_status" in brain.seen[1][-1].text
+    assert "NOT RESPONDING" in brain.seen[2][-1].text
+
+    promising = Script(["I'll check."], [("app_status", {})], ["Nexus is down."])
+    a = make(promising, handle=lambda r: httpx.Response(200, json=reply))
+    assert _said(await _turn(a, p)) == ["Nexus is down."]
+
+    ready = Script(["Nexus is down."])  # looked up before the model is asked
+    a = make(ready, handle=lambda r: httpx.Response(200, json=reply))
+    assert _said(await _turn(a, p, "How are my apps doing?")) == ["Nexus is down."]
+    assert "NOT RESPONDING" in ready.seen[0][-1].text
+
+    stubborn = Script(["All systems are operational."], ["Your apps are fine."])
+    assert _said(await _turn(make(stubborn), p)) == [NOT_CHECKED]
+    unreachable = Script(
+        [("app_status", {})], ["Your apps are fine."], ["I can't tell."]
+    )
+    assert _said(await _turn(make(unreachable), p)) == ["I can't tell."]
+    offer = "I'll restart nexus once you approve it."
+    ask = (
+        "propose_action",
+        {"action": "restart_app", "target": "nexus", "reason": "It is down"},
+    )
+    sent = Script([ask], [offer])
+    a = make(sent, handle=lambda r: httpx.Response(200, json=reply))
+    assert _said(await _turn(a, p, "restart nexus")) == [offer]  # not asked twice
+
+
+@pytest.mark.parametrize(
+    ("text", "tools"),
+    [
+        ("How are my apps doing?", ["app_status"]),
+        ("Is anything wrong with my servers?", ["app_status"]),
+        ("Is Nexus okay?", ["app_status"]),
+        ("What's on my calendar? And remember I hate early meetings.", []),
+        ("How's photo library doing?", ["app_status"]),
+        ("Is it okay to eat raw eggs?", []),
+        ("Is water running downhill a force?", []),
+        ("What do I have going on today?", ["daily_briefing"]),
+        ("What is on the shopping list?", ["read_lists"]),
+        ("what's on our to-do list", ["read_lists"]),
+        ("What's my shopping list?", ["read_lists"]),
+        ("What do we need to buy?", ["read_lists"]),
+        ("What reminders do I have?", ["list_reminders"]),
+        ("How much time is left on the timer?", ["list_reminders"]),
+        ("What's the weather?", ["get_weather"]),
+        ("Will it rain tomorrow?", ["get_weather"]),
+        ("What’s my day look like?", ["daily_briefing"]),
+        ("What's the weather and what's on the shopping list?", None),
+        ("Add milk to the shopping list", []),
+        ("Can you add eggs to the shopping list?", []),
+        ("Remind me at 7 to call the dentist", []),
+        ("Teach me about the weather", []),
+        ("Why is the sky blue?", []),
+        ("Help me design an app for tracking chores", []),
+        ("What is the longest list in Python?", []),
+    ],
+)
+def test_questions_about_now_are_looked_up(text, tools):
+    found = [name for name, _ in lookups(text)]
+    assert found == (["read_lists", "get_weather"] if tools is None else tools)
+
+
+def test_weather_lookup_keeps_the_day():
+    assert lookups("Will it snow on Saturday?") == [
+        ("get_weather", {"day": "Saturday"})
+    ]
+
+
+@requires_db
+async def test_a_list_is_read_before_the_model_speaks(make):
+    brain = Script(["Let me check your list: just milk."], ["I can't see that."])
+    a, p = make(brain, claude=brain), await _person()
+    await a.store.add_items(p.user_id, "shopping", ["milk"])
+    events = await _turn(a, p, "What's on the shopping list?")
+    assert _said(events) == ["Let me check your list: just milk."]
+    assert "milk" in brain.seen[0][-1].text
+    # a child is not given an adult tool this way either
+    child = await _person("child")
+    a = make(claude=brain, tier="cloud")
+    await _turn(a, child, "How are my apps doing?")
+    assert brain.seen[1][-1].role == "user"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Set a five minute timer", True),
+        ("Jarvis, please remind me to call the dentist", True),
+        ("Can you add milk to the shopping list?", True),
+        ("Remind me what the capital of France is", False),
+        ("How do I set a timer in Python?", False),
+        ("Add seven and five", False),
+    ],
+)
+def test_commands(text, expected):
+    assert is_command(text) is expected
+
+
+@requires_db
+async def test_a_command_is_not_answered_without_doing_it(make):
+    p, ask = await _person(), "Set a five minute timer"
+    fixed = Script(
+        ["The timer is still running."],
+        [("set_timer", {"minutes": 5})],
+        ["Five minutes, starting now."],
+    )
+    assert _said(await _turn(make(fixed), p, ask)) == ["Five minutes, starting now."]
+    never = Script(["It is running."], ["It is running."])
+    assert _said(await _turn(make(never), p, ask)) == [NOT_DONE]
+    for question in ("For how long?", "Tell me how long and I'll set it."):
+        unsure = Script([question])
+        assert _said(await _turn(make(unsure), p, "Set a timer")) == [question]
+
+
+@requires_db
+async def test_a_true_answer_is_not_repeated_or_spoiled(make):
+    ready = Script(["The list is empty. I'll propose a restart."])
+    said = _said(
+        await _turn(make(ready), await _person(), "What's on my shopping list?")
+    )
+    assert said == ["The list is empty."]
 
 
 @requires_db
