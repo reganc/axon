@@ -34,3 +34,16 @@ test("the assistant needs a profile, not just a token", async ({ page }) => {
   await page.goto("/");
   await expect(page).toHaveURL(/\/login/);
 });
+
+test("the sign-in page offers browsers nothing to autofill", async ({ page }) => {
+  await page.goto("/login");
+  const existing = page.getByRole("button", { name: "E2E Adult", exact: true });
+  await expect(page.getByText("Set up your household").or(existing)).toBeVisible();
+  if (await existing.isVisible()) await existing.click();
+  const pin = page.getByLabel(/^PIN/);
+  await pin.fill("12ab34");
+  await expect(pin).toHaveValue("1234");
+  await expect(pin).toHaveCSS("-webkit-text-security", "disc"); // still hidden
+  await expect(page.locator('input[type="password"]')).toHaveCount(0);
+  await expect(page.locator('form input:not([autocomplete="one-time-code"])')).toHaveCount(0);
+});

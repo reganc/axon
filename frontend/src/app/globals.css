@@ -221,3 +221,8 @@ body {
   padding-left: 1em;
   color: var(--muted);
 }
+
+/* Dots instead of digits, without being a password field (see PinInput). */
+.pin-mask {
+  -webkit-text-security: disc;
+}

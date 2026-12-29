@@ -1,12 +1,10 @@
 "use client";
 import { useState } from "react";
+import { NO_AUTOFILL, PinInput } from "@/components/PinInput";
 import { createProfile, errorMessage, type SignIn } from "@/lib/api";
+import { field, primary } from "@/lib/formStyles";
 import type { ProfileKind } from "@/lib/types";
 
-export const field =
-  "mt-1 w-full rounded-md border border-border bg-bg px-3 py-2 text-sm text-fg outline-none focus:border-accent";
-export const primary =
-  "w-full rounded-md bg-accent px-3 py-2 text-sm font-medium text-accent-fg disabled:opacity-50";
 const PIN_LENGTH: Record<ProfileKind, number> = { adult: 6, child: 4 };
 
 interface Props {
@@ -45,7 +43,13 @@ export function ProfileForm({ first, onCreated }: Props) {
     >
       <label className="block text-sm text-muted">
         Name
-        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} className={field} />
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={40}
+          {...NO_AUTOFILL}
+          className={field}
+        />
       </label>
       {!first && (
         <div className="grid grid-cols-2 gap-2" role="group" aria-label="Kind of profile">
@@ -66,14 +70,7 @@ export function ProfileForm({ first, onCreated }: Props) {
       )}
       <label className="block text-sm text-muted">
         PIN (at least {PIN_LENGTH[kind]} digits)
-        <input
-          value={pin}
-          onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 12))}
-          type="password"
-          inputMode="numeric"
-          autoComplete="new-password"
-          className={field}
-        />
+        <PinInput value={pin} onChange={setPin} />
       </label>
       {kind === "child" && (
         <p className="text-xs text-muted">

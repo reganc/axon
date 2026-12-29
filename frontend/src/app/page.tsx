@@ -155,6 +155,7 @@ function Jarvis() {
               value={text}
               onChange={(e) => setText(e.target.value)}
               aria-label="Message to Jarvis"
+              autoComplete="off"
               placeholder="Or type to Jarvis"
               className="min-w-0 basis-full rounded-full border border-border bg-surface px-4 sm:flex-1 sm:basis-0 py-2 text-fg outline-none focus:border-accent"
             />

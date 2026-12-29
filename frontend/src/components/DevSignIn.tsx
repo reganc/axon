@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { field, primary } from "@/components/ProfileForm";
+import { field, primary } from "@/lib/formStyles";
 import { errorMessage, issueToken } from "@/lib/api";
 import type { Session } from "@/lib/auth";
 import type { Role } from "@/lib/types";
@@ -33,6 +33,7 @@ export function DevSignIn({ onSignedIn }: { onSignedIn: (s: Session) => void }) 
       </summary>
       <input
         aria-label="User id"
+        autoComplete="off"
         value={userId}
         onChange={(e) => setUserId(e.target.value)}
         className={field}

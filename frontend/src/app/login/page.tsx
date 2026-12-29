@@ -2,10 +2,12 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { DevSignIn } from "@/components/DevSignIn";
-import { field, primary, ProfileForm } from "@/components/ProfileForm";
+import { PinInput } from "@/components/PinInput";
+import { ProfileForm } from "@/components/ProfileForm";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { errorMessage, getProfiles, signIn } from "@/lib/api";
 import { saveSession, sessionFrom, type Session } from "@/lib/auth";
+import { primary } from "@/lib/formStyles";
 import type { Profile } from "@/lib/types";
 
 export default function LoginPage() {
@@ -113,15 +115,7 @@ function PinForm({ person, onBack, onSignedIn }: PinProps) {
     >
       <label className="block text-sm text-muted">
         PIN for {person.name}
-        <input
-          value={pin}
-          onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 12))}
-          type="password"
-          inputMode="numeric"
-          autoComplete="current-password"
-          autoFocus
-          className={field}
-        />
+        <PinInput value={pin} onChange={setPin} autoFocus />
       </label>
       {error && <p className="text-sm text-warn">{error}</p>}
       <button type="submit" disabled={!pin || busy} className={primary}>
