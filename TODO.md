@@ -31,5 +31,5 @@ Running list of deferred work and feature ideas. Newest at top of each section.
 
 - [ ] Lights, locks, thermostat: nothing on this network controls devices yet. With a
   hub such as Home Assistant, add its calls as tools in `seams/assistant/tools.py`.
-- [ ] Reminders only ring where Jarvis is open; no push to a phone yet.
+- [x] Reminders reach the phone, through llm-app's Telegram bot (`workers/phone.py`).
 - [ ] Companion socket still takes its token in the URL (it lands in access logs).

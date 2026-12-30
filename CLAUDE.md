@@ -188,7 +188,7 @@ axon/
       seams/{identity,content,library,learning,companion,ingestion}/
       api/routers/          health, auth, graph, library, ingest (one per seam)
       api/ws/companion.py   WebSocket event-stream endpoint (Phase 2)
-      workers/librarian.py  background curator (Phase 2)
+      workers/              librarian (curation) + phone (reminders to Telegram), one process
       migrations/           alembic; baseline = artifacts/schema.sql
       tests/
   frontend/                 Next.js (Phase 4)

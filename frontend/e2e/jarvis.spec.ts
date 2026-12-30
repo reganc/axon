@@ -61,3 +61,22 @@ test("the sign-in page offers browsers nothing to autofill", async ({ page }) =>
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
   await expect(page.locator('form input:not([autocomplete="one-time-code"])')).toHaveCount(0);
 });
+
+test("a phone can install Jarvis and is told if reminders can't reach it", async ({ page, request }) => {
+  const manifest = await (await request.get("/manifest.webmanifest")).json();
+  expect(manifest.display).toBe("standalone");
+  for (const icon of manifest.icons) {
+    const png = await request.get(icon.src);
+    expect(png.headers()["content-type"]).toBe("image/png");
+  }
+  await page.goto("/login");
+  await page.getByRole("button", { name: "E2E Adult", exact: true }).click();
+  await page.getByLabel(/^PIN/).fill(PIN);
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await page.getByRole("link", { name: "People" }).click();
+  const toggle = page.getByLabel(/Send my reminders to Telegram/);
+  await expect(toggle).toBeEnabled();
+  await toggle.click(); // no llm-app in tests, so it can't be delivered
+  await expect(page.getByText(/stay off/)).toBeVisible();
+  await expect(toggle).not.toBeChecked();
+});

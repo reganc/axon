@@ -2,7 +2,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { INITIAL, reduce, type JarvisEvent, type JarvisState } from "./jarvisEvents";
 import { JarvisLink, Microphone } from "./listener";
-import { isSpeaking, speak, stopSpeaking, subscribeSpeaking } from "./voice";
+import { isSpeaking, speak, stopSpeaking, subscribeSpeaking, unlockSpeech } from "./voice";
+import { keepAwake } from "./wakeLock";
 
 const HANDS_FREE_KEY = "axon.handsfree";
 
@@ -36,6 +37,9 @@ export function useJarvis(options: Options = {}) {
   cb.current = options;
 
   useEffect(() => subscribeSpeaking(setSpeaking), []);
+  useEffect(() => unlockSpeech(), []);
+  const listening = handsFree && micOn;
+  useEffect(() => (listening ? keepAwake() : undefined), [listening]);
 
   const closeMic = useCallback(() => {
     mic.current?.close();
@@ -85,11 +89,13 @@ export function useJarvis(options: Options = {}) {
           cb.current.onHeard?.(ev.data.text);
           break;
         case "say":
-          speak(ev.data.text);
+          void speak(ev.data.text);
           break;
         case "reminder":
-          speak(ev.data.text);
-          link.current?.send({ type: "tap", action: "announced", id: ev.data.id });
+          // Unconfirmed, it comes back, or goes to the phone.
+          void speak(ev.data.text).then((heard) => {
+            if (heard) link.current?.send({ type: "tap", action: "announced", id: ev.data.id });
+          });
           break;
         case "done":
           wantsReply.current = true;
@@ -187,7 +193,7 @@ export function useJarvis(options: Options = {}) {
     state,
     connected,
     speaking,
-    handsFree: handsFree && micOn,
+    handsFree: listening,
     micOn,
     micError,
     toggleHandsFree,

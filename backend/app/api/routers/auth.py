@@ -3,6 +3,7 @@
 - GET  /auth/profiles          who can sign in (names only) and whether dev tokens work
 - POST /auth/profiles          add a person (the first one sets the household up)
 - POST /auth/login             profile + PIN -> token
+- GET/PUT /auth/alerts         whether this adult's reminders also go to their phone
 - POST /auth/token             development only: any role, no check. Closes itself
                                once a profile exists, unless AXON_OPEN_TOKENS=true.
 """
@@ -12,13 +13,16 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, Field, StringConstraints
 
 from ...config import get_settings
-from ...deps import auth, profiles
+from ...deps import assistant_services, auth, profiles
 from ...errors import ConflictError, ForbiddenError
 from ...ports import Principal, Profile, ProfileKind
+from ...seams.assistant.services import ServiceError
+from ...seams.identity.profiles import PHONE_TAKEN
+from ..security import current_principal
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -98,3 +102,33 @@ async def create_profile(
 @router.post("/login", response_model=LoginResp)
 async def login(req: LoginReq) -> LoginResp:
     return _login(await profiles().verify(req.profile_id, req.pin))
+
+
+class Alerts(BaseModel):
+    on: bool
+
+
+def _adult(principal: Principal = Depends(current_principal)) -> Principal:
+    if principal.profile != "adult":
+        raise ForbiddenError("only an adult can change this")
+    return principal
+
+
+@router.get("/alerts", response_model=Alerts)
+async def get_alerts(me: Principal = Depends(_adult)) -> Alerts:
+    return Alerts(on=await profiles().phone_alerts(me.user_id))
+
+
+@router.put("/alerts", response_model=Alerts)
+async def set_alerts(req: Alerts, me: Principal = Depends(_adult)) -> Alerts:
+    """Turning it on sends a message first, so "on" means it has worked once and
+    a failure never lets the worker take a reminder nobody would then hear."""
+    if req.on:
+        if not await profiles().phone_is_free(me.user_id):
+            raise ConflictError(PHONE_TAKEN)
+        try:
+            await assistant_services().phone("Jarvis will send your reminders here.")
+        except ServiceError as exc:
+            raise ConflictError(f"{exc} Reminders to your phone stay off.") from exc
+    await profiles().set_phone_alerts(me.user_id, req.on)
+    return req

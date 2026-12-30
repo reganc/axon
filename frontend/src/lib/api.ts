@@ -114,6 +114,11 @@ export interface SignIn {
 export const getProfiles = () =>
   request<{ profiles: Profile[]; open_tokens: boolean }>("/auth/profiles");
 
+/** Whether my reminders also go to my phone. Turning it on sends a test message. */
+export const getAlerts = () => request<{ on: boolean }>("/auth/alerts");
+export const setAlerts = (on: boolean) =>
+  request<{ on: boolean }>("/auth/alerts", { method: "PUT", body: JSON.stringify({ on }) });
+
 export const signIn = (profileId: string, pin: string) =>
   request<SignIn>("/auth/login", {
     method: "POST",

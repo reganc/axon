@@ -15,6 +15,7 @@ from .cost import CostController, DbBudgetGate, DbUsageMeter, RoutingPolicy
 from .embeddings import Embedder, build_embedder
 from .seams.assistant import Assistant
 from .seams.assistant.brains import ClaudeBrain, LocalBrain
+from .seams.assistant.services import Services
 from .seams.companion import Companion
 from .seams.companion.cache import RedisDiveCache
 from .seams.companion.llm import LLMGateway
@@ -100,6 +101,11 @@ def companion() -> Companion:
 
 
 @lru_cache
+def assistant_services() -> Services:
+    return Services(get_settings())
+
+
+@lru_cache
 def assistant() -> Assistant:
     s = get_settings()
     return Assistant(
@@ -109,6 +115,7 @@ def assistant() -> Assistant:
         claude=ClaudeBrain(s) if s.anthropic_api_key else None,
         health=cloud_health(),
         controller=cost_controller(),
+        services=assistant_services(),
         settings=s,
     )
 

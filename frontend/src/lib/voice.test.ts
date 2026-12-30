@@ -1,19 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isSpeaking, speak, stopSpeaking, subscribeSpeaking } from "./voice";
+
+let { isSpeaking, speak, stopSpeaking, subscribeSpeaking, unlockSpeech } =
+  {} as typeof import("./voice");
 
 // Minimal HTMLAudioElement stand-in: jsdom doesn't implement media playback, and
 // we only need to observe whether a clip was ever constructed/played.
 class FakeAudio {
   static instances: FakeAudio[] = [];
-  paused = false;
+  static plays = 0;
+  static blocked = false; // as a phone does before the first tap
+  paused = true;
   played = false;
   onended: (() => void) | null = null;
   onerror: (() => void) | null = null;
-  constructor(public src: string) {
+  constructor(public src = "") {
     FakeAudio.instances.push(this);
   }
   play(): Promise<void> {
     this.played = true;
+    if (FakeAudio.blocked) return Promise.reject(new DOMException("", "NotAllowedError"));
+    this.paused = false;
+    FakeAudio.plays += 1;
     return Promise.resolve();
   }
   pause(): void {
@@ -23,8 +30,12 @@ class FakeAudio {
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-beforeEach(() => {
+beforeEach(async () => {
   FakeAudio.instances = [];
+  FakeAudio.plays = 0;
+  FakeAudio.blocked = false;
+  vi.resetModules(); // each test gets its own player
+  ({ isSpeaking, speak, stopSpeaking, subscribeSpeaking, unlockSpeech } = await import("./voice"));
   vi.stubGlobal("Audio", FakeAudio);
   // jsdom has no object-URL support — provide just enough for speak().
   globalThis.URL.createObjectURL = vi.fn(() => "blob:fake");
@@ -91,11 +102,42 @@ describe("voice barge-in", () => {
     expect(requested).toEqual(["first sentence", "second sentence"]);
 
     await tick();
-    expect(FakeAudio.instances).toHaveLength(1); // second waits for the first
+    expect(FakeAudio.plays).toBe(1); // second waits for the first
     FakeAudio.instances[0].onended?.();
     await tick();
     await tick();
-    expect(FakeAudio.instances).toHaveLength(2); // then starts instantly
+    expect(FakeAudio.plays).toBe(2); // then starts instantly
+    expect(FakeAudio.instances).toHaveLength(1); // on the same, unlocked element
+  });
+
+  it("speaks through the element that the first tap unlocked", async () => {
+    globalThis.fetch = vi.fn(() =>
+      Promise.resolve({ ok: true, blob: () => Promise.resolve(new Blob(["x"])) } as Response),
+    ) as unknown as typeof fetch;
+    unlockSpeech();
+    window.dispatchEvent(new Event("pointerup"));
+    await tick();
+    window.dispatchEvent(new Event("pointerup")); // only the first one counts
+    expect(FakeAudio.plays).toBe(1);
+    speak("an answer, well after the tap");
+    await tick();
+    expect(FakeAudio.plays).toBe(2);
+    expect(FakeAudio.instances).toHaveLength(1);
+    expect(FakeAudio.instances[0].src).toBe("blob:fake");
+  });
+
+  it("says when it was not heard, and a later tap still unlocks it", async () => {
+    globalThis.fetch = vi.fn(() =>
+      Promise.resolve({ ok: true, blob: () => Promise.resolve(new Blob(["x"])) } as Response),
+    ) as unknown as typeof fetch;
+    unlockSpeech();
+    FakeAudio.blocked = true;
+    expect(await speak("a reminder, on a page nobody has touched")).toBe(false);
+    FakeAudio.blocked = false;
+    window.dispatchEvent(new Event("pointerup"));
+    expect(FakeAudio.plays).toBe(1);
+    expect(await speak("the same reminder again")).toBe(true);
+    expect(FakeAudio.instances).toHaveLength(1);
   });
 
   it("never plays a clip whose fetch resolves after the stop", async () => {

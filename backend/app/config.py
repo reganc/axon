@@ -150,6 +150,10 @@ class Settings(BaseSettings):
     # Optional: enables the weather tool (Open-Meteo gets these coordinates).
     home_latitude: float | None = None
     home_longitude: float | None = None
+    # Reminders to the phone, through llm-app's Telegram bot (workers/phone.py).
+    phone_poll_s: float = 3.0
+    phone_grace_s: float = 10.0  # how long an open Jarvis has to say it first
+    phone_give_up_h: float = 24.0
     model_assistant: str = "claude-haiku-5-5"  # conversation + tools, cloud lane
     model_document: str = "claude-sonnet-5-6"  # written documents, cloud lane
     assistant_max_rounds: int = 4  # tool rounds per spoken request

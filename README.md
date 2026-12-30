@@ -43,7 +43,7 @@ backend/
     seams/{identity,content,library,learning,companion,ingestion}/
     api/routers/        health, auth, graph, library, ingest
     api/ws/companion.py placeholder event stream (real one = Phase 2)
-    workers/librarian.py
+    workers/               librarian (curation), phone (reminders to Telegram)
     tests/test_smoke.py
 ```
 

@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import Text, delete, func, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ...tables import (
@@ -15,6 +15,8 @@ from ...tables import (
     assistant_memories,
     assistant_turns,
     household_items,
+    phone_messages,
+    profiles,
     reminders,
 )
 
@@ -44,6 +46,19 @@ def next_occurrence(due: datetime, repeat: str, tz: str, now: datetime) -> datet
             continue
         if local.astimezone(UTC) > now:
             return local.astimezone(UTC)
+
+
+def phone_text(row, now: datetime) -> str:
+    """What the phone shows for a due reminder or timer."""
+    due = row.due_at.astimezone(ZoneInfo(row.timezone))
+    late = ""
+    if now - row.due_at > timedelta(minutes=2):
+        day = "" if now.astimezone(due.tzinfo).date() == due.date() else f"{due:%A} "
+        late = f" (from {day}{f'{due:%I:%M %p}'.lstrip('0')})"
+    if row.kind == "reminder":
+        return f"Reminder: {row.text}{late}"
+    name = "Your timer" if row.text == "timer" else f"Your {row.text} timer"
+    return f"{name} is done{late}."
 
 
 class Store:
@@ -207,16 +222,81 @@ class Store:
             ).first()
             if row is None:
                 return
-            change: dict = {"announced_at": None}
-            if row.repeat == "none":
-                change["active"] = False
-            else:
-                change["due_at"] = next_occurrence(
-                    row.due_at, row.repeat, row.timezone, now
-                )
-            await session.execute(
-                update(reminders).where(c.id == reminder_id).values(**change)
+            # A timer is for the room; a reminder should find you wherever you are.
+            await self._finish(session, row, now, to_phone=row.kind == "reminder")
+
+    @staticmethod
+    async def _finish(
+        session: AsyncSession, row, now: datetime, *, to_phone: bool
+    ) -> None:
+        change: dict = {"announced_at": None}
+        if row.repeat == "none":
+            change["active"] = False
+        else:
+            change["due_at"] = next_occurrence(
+                row.due_at, row.repeat, row.timezone, now
             )
+        await session.execute(
+            update(reminders).where(reminders.c.id == row.id).values(**change)
+        )
+        if to_phone:
+            wanted = select(profiles.c.id, literal(phone_text(row, now), Text)).where(
+                profiles.c.id == row.user_id, profiles.c.phone_alerts
+            )
+            await session.execute(
+                phone_messages.insert().from_select(["user_id", "text"], wanted)
+            )
+
+    # -- the phone (workers/phone.py) -----------------------------------------
+    async def hand_to_phone(
+        self, now: datetime, grace_s: float, give_up_h: float
+    ) -> int:
+        """Due and said by no open Jarvis within `grace_s`: only the phone is left.
+        Older than `give_up_h` is stale (the phone was just turned on, say): a
+        repeating one skips ahead, any other still waits for a device."""
+        c = reminders.c
+        stale = now - timedelta(hours=give_up_h)
+        async with self._sm() as session, session.begin():
+            rows = (
+                await session.execute(
+                    select(reminders)
+                    .join(profiles, profiles.c.id == c.user_id)
+                    .where(profiles.c.phone_alerts, c.active)
+                    .where(c.due_at <= now - timedelta(seconds=grace_s))
+                    .where((c.due_at > stale) | (c.repeat != "none"))
+                    .order_by(c.due_at)
+                    .limit(50)
+                    .with_for_update(of=reminders, skip_locked=True)
+                )
+            ).all()
+            for row in rows:
+                await self._finish(session, row, now, to_phone=row.due_at > stale)
+        return len(rows)
+
+    async def take_phone_messages(self, now: datetime, give_up_h: float) -> list[dict]:
+        """Messages to try now. Each is put off first, so a crash can't loop on it."""
+        c = phone_messages.c
+        await self._write(
+            delete(phone_messages).where(
+                c.created_at < now - timedelta(hours=give_up_h)
+            )
+        )
+        wait = func.least(30 * func.power(2, c.attempts), 600)
+        rows = await self._write(
+            update(phone_messages)
+            .where(c.try_after <= now)
+            .values(
+                attempts=c.attempts + 1,
+                try_after=now + func.make_interval(0, 0, 0, 0, 0, 0, wait),
+            )
+            .returning(c.id, c.text)
+        )
+        return sorted(rows, key=lambda r: r["id"])
+
+    async def phone_message_sent(self, message_id: int) -> None:
+        await self._write(
+            delete(phone_messages).where(phone_messages.c.id == message_id)
+        )
 
     # -- memories -------------------------------------------------------------
     async def memories(self, user_id: UUID) -> list[dict]:

@@ -199,6 +199,18 @@ profiles = Table(
     Column("pin_hash", Text, nullable=False),
     Column("failed_attempts", Integer, nullable=False, server_default=text("0")),
     _ts("locked_until"),
+    Column("phone_alerts", Boolean, nullable=False, server_default=text("false")),
+    _ts("created_at", server_default=text("now()")),
+)
+
+phone_messages = Table(
+    "phone_messages",
+    metadata,
+    _serial(),
+    Column("user_id", UUID(as_uuid=True), nullable=False),
+    Column("text", Text, nullable=False),
+    Column("attempts", Integer, nullable=False, server_default=text("0")),
+    _ts("try_after", nullable=False, server_default=text("now()")),
     _ts("created_at", server_default=text("now()")),
 )
 
@@ -273,6 +285,7 @@ __all__ = [
     "profiles",
     "household_items",
     "reminders",
+    "phone_messages",
     "assistant_memories",
     "assistant_turns",
     "assistant_documents",
