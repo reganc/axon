@@ -6,6 +6,7 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 export const metadata: Metadata = {
   title: "AXON",
   description: "Jarvis: a voice assistant for the household, and for learning",
+  appleWebApp: { capable: true, title: "Jarvis", statusBarStyle: "black" },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

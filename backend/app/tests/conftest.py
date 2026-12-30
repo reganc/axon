@@ -93,7 +93,7 @@ def _bootstrap_test_db() -> None:
         try:
             # A test DB from before the newest tables holds nothing worth keeping
             # (the suite truncates it), so rebuild it rather than migrate it.
-            newest = await conn.fetchval("SELECT to_regclass('public.profiles')")
+            newest = await conn.fetchval("SELECT to_regclass('public.phone_messages')")
             old = await conn.fetchval("SELECT to_regclass('public.canonical_nodes')")
             if newest is None and old is not None:
                 if not db_name.endswith("_test"):

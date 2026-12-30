@@ -125,6 +125,16 @@ class Services:
         )
         return data.get("text") or "Nothing to report."
 
+    async def phone(self, text: str) -> None:
+        """A message to the user's own Telegram chat, from llm-app's bot."""
+        await self._json(
+            "Telegram",
+            "POST",
+            f"{self._gateway}/v1/notify/telegram/send",
+            headers=self._auth,
+            json={"text": text[:1000]},
+        )
+
     async def library_search(self, query: str) -> str:
         data = await self._json(
             "Your library",

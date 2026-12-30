@@ -20,9 +20,32 @@ function authHeaders(extra?: Record<string, string>): Record<string, string> {
 // narrator couldn't be stopped.
 let chain: Promise<void> = Promise.resolve();
 let current: HTMLAudioElement | null = null;
+let player: HTMLAudioElement | null = null;
 let generation = 0;
 let queued = 0; // outstanding speak() calls in the current generation
 const inflight = new Set<AbortController>();
+
+const SILENCE = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+
+/** Phones only let a page make sound from an element first played during a tap,
+ *  and Jarvis answers seconds after one. So a single element does all the talking,
+ *  and a tap or key press on the page unlocks it. */
+export function unlockSpeech(): () => void {
+  const stop = () => {
+    window.removeEventListener("pointerup", unlock);
+    window.removeEventListener("keydown", unlock);
+  };
+  const unlock = () => {
+    // He may already have tried to speak, and been blocked, before this tap.
+    player ??= new Audio();
+    if (current === player && !player.paused) return stop(); // it plays: unlocked
+    player.src = SILENCE;
+    player.play().then(stop, () => {});
+  };
+  window.addEventListener("pointerup", unlock);
+  window.addEventListener("keydown", unlock);
+  return stop;
+}
 
 // Lightweight pub/sub so the UI can show a Stop control only while speaking.
 let speaking = false;
@@ -72,12 +95,16 @@ async function fetchTtsWithRetry(text: string, signal: AbortSignal): Promise<Blo
 }
 
 /** Queue `text` to be spoken after anything already speaking. Best-effort.
+ *  Resolves to whether it was really heard to start: not if it was stopped first,
+ *  or if the browser won't let the page make sound yet.
  *  The TTS fetch starts immediately so synthesis overlaps the previous clip's
  *  playback — only *playback* is serialized. Without the prefetch, every
  *  sentence boundary stalls for a full network+synthesis round trip. */
-export function speak(text: string): void {
+export function speak(text: string): Promise<boolean> {
   const value = text.trim();
-  if (!value) return;
+  if (!value) return Promise.resolve(false);
+  let heard!: (yes: boolean) => void;
+  const result = new Promise<boolean>((resolve) => (heard = resolve));
   const gen = generation;
   queued += 1;
   setSpeaking(true);
@@ -91,17 +118,18 @@ export function speak(text: string): void {
       const blob = await fetched;
       if (!blob || gen !== generation) return; // fetch failed or barged in
       url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
+      const audio = (player ??= new Audio());
+      audio.src = url;
       current = audio;
       const started = await audio.play().then(
         () => true,
         () => false, // e.g. autoplay blocked: `onended` would never come
       );
       if (!started) return;
-      if (gen !== generation) {
-        audio.pause(); // stopped during play() — make sure it's silent
-        return;
-      }
+      // Stopped during play(): stopSpeaking() already paused it. Pausing again
+      // here could cut off the next answer, which uses the same element.
+      if (gen !== generation) return;
+      heard(true);
       await new Promise<void>((resolve) => {
         audio.onended = () => resolve();
         audio.onerror = () => resolve();
@@ -109,6 +137,7 @@ export function speak(text: string): void {
     } catch {
       /* swallow — voice is non-essential; the chain must never reject */
     } finally {
+      heard(false); // no effect if it did start
       inflight.delete(controller);
       if (url) URL.revokeObjectURL(url);
       // Bookkeeping belongs to the generation that queued it: stopSpeaking()
@@ -121,6 +150,7 @@ export function speak(text: string): void {
       }
     }
   });
+  return result;
 }
 
 /** Cut off whatever Jarvis is saying and drop the queue (barge-in). Reliable:

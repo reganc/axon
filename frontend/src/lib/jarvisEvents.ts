@@ -99,6 +99,8 @@ export function reduce(s: JarvisState, ev: JarvisEvent): JarvisState {
     case "say":
       return { ...addLine(s, "jarvis", ev.data.text), tool: null };
     case "reminder":
+      // Said again because it wasn't heard: once on screen is enough.
+      if (s.lines.at(-1)?.text === ev.data.text) return s;
       if (s.phase !== "idle") return addLine(s, "jarvis", ev.data.text);
       return { ...addLine({ ...s, newReply: true }, "jarvis", ev.data.text), newReply: true };
     case "nothing_heard":

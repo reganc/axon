@@ -56,14 +56,33 @@ The first profile must be an adult and can be created by whoever opens the page 
 so do that right after installing. After that only a signed-in adult adds people, and
 `POST /auth/token` closes. Wrong PINs lock a profile, for longer each time.
 
-## Other devices
+## Phones and tablets
 
-Browsers allow the microphone only on `localhost` or over https. On the server:
+Browsers allow the microphone only on `localhost` or over https. Once, on the server:
 
 ```
-tailscale serve --bg --https=4111 http://127.0.0.1:4101   # the page
-tailscale serve --bg --https=4110 http://127.0.0.1:4100   # the API
+sudo tailscale serve --bg --https=4111 http://127.0.0.1:4101   # the page
+sudo tailscale serve --bg --https=4110 http://127.0.0.1:4100   # the API
 ```
 
-Add `https://HOST.TAILNET.ts.net:4111` to `AXON_CORS_ORIGIN_REGEX`, restart the api
-container, and open that address on the phone or tablet.
+Use `serve`, never `funnel`: that would put the sign-in page on the public internet.
+Add `https://HOST.TAILNET.ts.net:4111` to `AXON_CORS_ORIGIN_REGEX`, recreate the api
+container (`docker compose up -d api`; a restart doesn't read `.env`), and open that
+address on a device with Tailscale. "Add to Home Screen" opens it full screen.
+
+- While "Hey Jarvis" is on, the screen stays awake (`wakeLock.ts`). A locked or
+  backgrounded phone doesn't listen: browsers don't allow it.
+- The first tap unlocks sound; all speech uses that one audio element (`voice.ts`).
+
+## Reminders on the phone
+
+People page, "Send my reminders to Telegram". One adult at a time, since llm-app's bot
+writes to one chat. Turning it on sends a test message and stays off if that fails.
+
+- A reminder said aloud by an open Jarvis goes to the phone as well.
+- One nobody confirmed within `AXON_PHONE_GRACE_S` goes to the phone alone. So does a
+  timer; a timer that was announced doesn't.
+- `workers/phone.py` sends from the `phone_messages` table, retries for
+  `AXON_PHONE_GIVE_UP_H`, and deletes each row once sent. A crash at the wrong moment
+  can send one twice, never lose it.
+- The text passes through Telegram's servers.

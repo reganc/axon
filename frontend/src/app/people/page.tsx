@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AuthGuard } from "@/components/AuthGuard";
+import { PhoneAlerts } from "@/components/PhoneAlerts";
 import { ProfileForm } from "@/components/ProfileForm";
 import { errorMessage, getProfiles } from "@/lib/api";
 import type { Profile } from "@/lib/types";
@@ -30,6 +31,7 @@ function People() {
           </li>
         ))}
       </ul>
+      <PhoneAlerts />
       <h2 className="mb-3 font-medium text-fg">Add someone</h2>
       {/* a new key empties the form after each person */}
       <ProfileForm key={people.length} first={false} onCreated={() => void load()} />

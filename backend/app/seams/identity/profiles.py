@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import Integer, case, cast, func, select, text, update
+from sqlalchemy import Integer, case, cast, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -22,9 +22,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ...config import Settings, get_settings
 from ...errors import AuthError, ConflictError, ForbiddenError
 from ...ports import Principal, Profile, ProfileKind
-from ...tables import profiles, users
+from ...tables import phone_messages, profiles, users
 
 _SETUP_LOCK = 0x41584F4E  # advisory-lock key: only one "first profile" can win
+
+
+PHONE_TAKEN = "that phone already gets someone else's reminders"
 
 
 class LockedError(AuthError):
@@ -102,6 +105,39 @@ class Profiles:
             except IntegrityError as exc:
                 raise ConflictError(f"there is already a profile named {name}") from exc
         return Profile(id=pid, name=name, kind=kind)
+
+    async def phone_alerts(self, profile_id: UUID) -> bool:
+        async with self._sm() as session:
+            return bool(
+                await session.scalar(
+                    select(profiles.c.phone_alerts).where(profiles.c.id == profile_id)
+                )
+            )
+
+    async def phone_is_free(self, profile_id: UUID) -> bool:
+        """Nobody else's reminders go to the phone."""
+        async with self._sm() as session:
+            other = await session.scalar(
+                select(profiles.c.id).where(
+                    profiles.c.phone_alerts, profiles.c.id != profile_id
+                )
+            )
+        return other is None
+
+    async def set_phone_alerts(self, profile_id: UUID, on: bool) -> None:
+        async with self._sm() as session, session.begin():
+            if not on:  # nor anything still waiting to go
+                await session.execute(
+                    delete(phone_messages).where(phone_messages.c.user_id == profile_id)
+                )
+            try:
+                await session.execute(
+                    update(profiles)
+                    .where(profiles.c.id == profile_id, profiles.c.kind == "adult")
+                    .values(phone_alerts=on)
+                )
+            except IntegrityError as exc:
+                raise ConflictError(PHONE_TAKEN) from exc
 
     async def verify(self, profile_id: UUID, pin: str) -> Profile:
         now = datetime.now(UTC)

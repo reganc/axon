@@ -183,9 +183,22 @@ CREATE TABLE IF NOT EXISTS profiles (
     pin_hash        TEXT NOT NULL,
     failed_attempts INT NOT NULL DEFAULT 0,
     locked_until    TIMESTAMPTZ,
+    phone_alerts    BOOLEAN NOT NULL DEFAULT false,  -- reminders also go to Telegram
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_name ON profiles (lower(name));
+-- llm-app's bot writes to one chat, so one person's reminders at most.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_phone ON profiles (phone_alerts)
+    WHERE phone_alerts;
+
+CREATE TABLE IF NOT EXISTS phone_messages (       -- waiting to go out; deleted once sent
+    id         BIGSERIAL PRIMARY KEY,
+    user_id    UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    text       TEXT NOT NULL,
+    attempts   INT NOT NULL DEFAULT 0,
+    try_after  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 CREATE TABLE IF NOT EXISTS household_items (      -- shared by everyone at home
     id         BIGSERIAL PRIMARY KEY,
